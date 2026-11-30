@@ -178,3 +178,94 @@
 .account-panel{margin:13px 0;padding:11px;border:1px solid #303d33;border-radius:10px;background:#0d1510}.account-panel>p{margin:0 0 8px;color:#8f9d92;font-size:9px;line-height:1.5}.account-toggle,.account-submit,.account-mode{border:1px solid #3c4b3f;border-radius:7px;background:#172119;color:#dce8d6;font:600 9px var(--sans);padding:8px 10px;cursor:pointer}.account-toggle{width:100%;text-align:left}.account-toggle:hover,.account-mode:hover{border-color:#8ead64;color:var(--lime)}.account-form{display:grid;gap:7px;margin-top:10px}.account-form[hidden]{display:none!important}.account-form label{color:#9ba89e;font-size:8px}.account-form input{width:100%;box-sizing:border-box;padding:9px;border:1px solid #344137;border-radius:7px;background:#0b110e;color:#eef4e8;font:10px var(--sans)}.account-form input:focus{outline:1px solid var(--lime);border-color:var(--lime)}.account-form>p{min-height:14px;margin:1px 0;color:#a8b59f;font-size:8px;line-height:1.5}.account-submit{border:0;background:var(--lime);color:#15200f}.account-submit:disabled{opacity:.55;cursor:wait}.account-mode{background:transparent;color:#9fac9e}.record-local-tag{font-size:6px}
 
 .account-form.is-authenticated label,.account-form.is-authenticated input,.account-form.is-authenticated #authSubmit,.account-form.is-authenticated #authModeToggle{display:none!important}
+
+
+/* Readability pass: larger type and controls across desktop and mobile. */
+:root{--muted:#aab7ac}
+.main-nav a,.connection,.eyebrow,.match-label,.option-tag,.rules-head>span{font-size:11px}
+.lede{font-size:16px;line-height:1.7}
+.season-card .eyebrow,.season-card small{font-size:11px}
+.season-card strong{font-size:15px}
+.match-meta{font-size:12px}
+.player-strip strong{font-size:13px}
+.key-hint,.key-hint kbd{font-size:10px}
+.card-heading .eyebrow,.rules-head .eyebrow{font-size:10px}
+.card-heading h2{font-size:22px}
+.card-copy{color:#b7c2b8;font-size:14px;line-height:1.65}
+.option-info strong{font-size:13px}
+.option-info small{color:#aab7ac;font-size:12px}
+.option-tag{font-size:10px}
+.find-button{font-size:13px}
+.queue-note{color:#aab7ac;font-size:12px;line-height:1.5}
+.rules-card h3{font-size:23px}
+.rules-card li>span{font-size:10px}
+.rules-card li p{color:#c0cbc1;font-size:12px;line-height:1.5}
+.safety-note{color:#aab7ac}
+.safety-note p{font-size:11px}
+footer{font-size:9px}
+.record-card{padding:20px}
+.record-heading .eyebrow{font-size:10px}
+.record-heading h3{font-size:19px}
+.record-local-tag{font-size:9px}
+.record-stats strong{font-size:19px}
+.record-stats span{color:#aab7ac;font-size:11px}
+.history-heading strong{font-size:13px}
+.history-heading>span{font-size:9px}
+.history-result{font-size:11px}
+.history-details strong{font-size:12px}
+.history-details small{color:#aab7ac;font-size:10px}
+.history-row>b{font-size:12px}
+.history-empty{color:#aab7ac;font-size:12px}
+.account-panel{padding:14px}
+.account-panel>p{color:#bac6bb;font-size:13px;line-height:1.6}
+.account-toggle,.account-submit,.account-mode{font-size:14px;font-weight:700;padding:11px 13px;min-height:44px}
+.account-form{gap:9px}
+.account-form label{color:#c1cdc2;font-size:13px;font-weight:600}
+.account-form input{padding:12px;font-size:15px;min-height:46px}
+.account-form>p{font-size:12px;line-height:1.55}
+.account-toggle:focus-visible,.account-submit:focus-visible,.account-mode:focus-visible,.account-form input:focus-visible,.find-button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+@media(max-width:850px){
+  .card-copy{font-size:15px}
+  .record-card{padding:20px}
+}
+@media(max-width:560px){
+  .app-shell{width:calc(100% - 24px)}
+  .connection{font-size:9px}
+  .eyebrow,.match-label{font-size:10px}
+  .lede{font-size:15px}
+  .season-card .eyebrow,.season-card small{font-size:12px}
+  .season-card strong{font-size:16px}
+  .match-meta{font-size:11px}
+  .player-strip strong{font-size:12px}
+  .player-caption,.opponent-score span,.score-box span{font-size:11px!important}
+  .card-heading .eyebrow,.rules-head .eyebrow{font-size:11px}
+  .card-heading h2{font-size:24px}
+  .card-copy{font-size:15px}
+  .option-info strong{font-size:14px}
+  .option-info small{font-size:13px}
+  .option-tag{font-size:11px}
+  .find-button{font-size:14px;min-height:48px}
+  .queue-note{font-size:13px}
+  .rules-card h3{font-size:24px}
+  .rules-card li p{font-size:13px}
+  .safety-note p{font-size:12px}
+  footer{font-size:8px}
+  .record-card{padding:18px}
+  .record-heading .eyebrow{font-size:10px}
+  .record-heading h3{font-size:18px}
+  .record-local-tag{font-size:8px}
+  .record-stats strong{font-size:18px}
+  .record-stats span{font-size:12px}
+  .history-heading strong{font-size:14px}
+  .history-heading>span{font-size:9px}
+  .history-details strong{font-size:13px}
+  .history-details small{font-size:11px}
+  .history-row>b{font-size:12px}
+  .history-empty{font-size:13px}
+  .account-panel{padding:13px}
+  .account-panel>p{font-size:14px}
+  .account-toggle,.account-submit,.account-mode{font-size:15px;min-height:48px;padding:12px 14px}
+  .account-form label{font-size:14px}
+  .account-form input{font-size:16px;min-height:50px}
+  .account-form>p{font-size:13px}
+}
