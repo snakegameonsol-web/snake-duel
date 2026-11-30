@@ -48,6 +48,16 @@
   let elapsedSeconds = 0;
   let clockTimer = null;
   let seatColorCopy = '';
+  let activeReplayFrames = [];
+  let recordingReplay = false;
+  let replayTimer = null;
+  let replayMode = false;
+  let replayFrames = [];
+  let replayItem = null;
+  let replayStartedAt = 0;
+  let replayPositionMs = 0;
+  let replayPaused = false;
+  let replayRestoreState = null;
 
   function setResumeFlag(active) {
     try { if (active) sessionStorage.setItem('snakeDuelMatchActive','1'); else sessionStorage.removeItem('snakeDuelMatchActive'); } catch {}
@@ -69,39 +79,115 @@
     } catch { return 'guest-profile'; }
   }
 
-  function cleanPlayerName(value) {
-    return typeof value === 'string' ? value.replace(/[<>\u0000-\u001f]/g,'').trim().replace(/\s+/g,' ').slice(0,20) : '';
-  }
-
-  function isLegacyAutoName(value) {
-    return /^(LimeFox|MintDash|QuickTail|NightOwl|GreenComet|SwiftSnake)-\d{2}$/.test(value || '');
-  }
-
-  function setPlayerName(value) {
-    const cleaned=cleanPlayerName(value);
-    if(!cleaned)return false;
-    playerName=cleaned;
-    try{localStorage.setItem('snakeDuelGuestName',cleaned);}catch{}
-    return true;
-  }
-
-  function applyAccountName(user) {
-    const accountName=cleanPlayerName(user?.user_metadata?.display_name);
-    if(accountName)setPlayerName(isLegacyAutoName(accountName)?'Player':accountName);
-  }
-
   function getPlayerName() {
+    const names = ['LimeFox','MintDash','QuickTail','NightOwl','GreenComet','SwiftSnake'];
     try {
-      const saved = cleanPlayerName(localStorage.getItem('snakeDuelGuestName') || '');
-      return saved && !isLegacyAutoName(saved) ? saved : 'Player';
-    } catch { return 'Player'; }
+      let saved = localStorage.getItem('snakeDuelGuestName');
+      if (!saved) { saved = `${names[Math.floor(Math.random()*names.length)]}-${Math.floor(10+Math.random()*90)}`; localStorage.setItem('snakeDuelGuestName', saved); }
+      return saved.slice(0, 20);
+    } catch { return `${names[Math.floor(Math.random()*names.length)]}-${Math.floor(10+Math.random()*90)}`; }
   }
 
   function historyStorageKey() { return `snakeDuelHistory:${profileId}`; }
 
   function loadMatchHistory() {
-    try { const saved = JSON.parse(localStorage.getItem(historyStorageKey()) || '[]'); return Array.isArray(saved) ? saved.slice(0,20) : []; }
+    try { const saved = JSON.parse(localStorage.getItem(historyStorageKey()) || '[]'); return Array.isArray(saved) ? saved.slice(0,6) : []; }
     catch { return []; }
+  }
+
+  function encodeReplayFrame(state) {
+    const directionCode = direction => direction?.x === 1 ? 1 : direction?.y === 1 ? 2 : direction?.x === -1 ? 3 : 0;
+    return {
+      t: Math.max(0, Number(state.elapsedMs ?? (Number(state.elapsedSeconds) || 0) * 1000) || 0),
+      s: (state.scores || [0,0]).map(score => Number(score) || 0),
+      n: (state.snakes || []).map(snake => ({ b: (snake.body || []).map(point => point.y * size + point.x), d: directionCode(snake.direction), a: Boolean(snake.alive) })),
+      f: state.food ? state.food.y * size + state.food.x : null
+    };
+  }
+
+  function recordReplaySnapshot(state) {
+    if (!recordingReplay || !state?.snakes?.length) return;
+    const frame = encodeReplayFrame(state);
+    const previous = activeReplayFrames[activeReplayFrames.length - 1];
+    if (previous && previous.t === frame.t) activeReplayFrames[activeReplayFrames.length - 1] = frame;
+    else {
+      activeReplayFrames = activeReplayFrames.filter((_item,index) => index % 2 === 0);
+      activeReplayFrames.push(frame);
+    }
+  }
+
+  function decodeReplayFrame(frame) {
+    const directionsByCode = [{x:0,y:-1},{x:1,y:0},{x:0,y:1},{x:-1,y:0}];
+    const scores = Array.isArray(frame.s) ? frame.s : [0,0];
+    return {
+      snakes: (frame.n || []).map(snake => ({ body: (snake.b || []).map(value => ({x:value % size,y:Math.floor(value / size)})), direction: directionsByCode[snake.d] || directionsByCode[0], alive: snake.a !== false })),
+      scores,
+      speedMultipliers: scores.map(score => Math.round((160 / Math.max(75,160-Math.floor((Number(score)||0)/2)*10))*10)/10),
+      food: Number.isInteger(frame.f) ? {x:frame.f % size,y:Math.floor(frame.f / size)} : null,
+      elapsedMs: Number(frame.t) || 0,
+      elapsedSeconds: Math.floor((Number(frame.t) || 0) / 1000)
+    };
+  }
+
+  function replayPayload(item) { return item?.replayData || item?.replay_data || null; }
+
+  function renderReplayFrame(positionMs) {
+    if (!replayFrames.length) return;
+    replayPositionMs = Math.max(0, Math.min(positionMs, Number(replayFrames[replayFrames.length - 1].t) || 0));
+    let low = 0; let high = replayFrames.length - 1;
+    while (low < high) { const mid = Math.ceil((low + high) / 2); if (Number(replayFrames[mid].t) <= replayPositionMs) low = mid; else high = mid - 1; }
+    snapshot = decodeReplayFrame(replayFrames[low]);
+    document.querySelector('#replaySeek').value = String(replayPositionMs);
+    document.querySelector('#replayStatus').textContent = `Match replay · ${formatDuration(snapshot.elapsedSeconds)}`;
+    draw(); updateScores(); updateClock(); updatePace();
+  }
+
+  function pauseReplay() {
+    if (!replayMode) return;
+    if (!replayPaused) replayPositionMs = Math.min(performance.now() - replayStartedAt, Number(replayFrames[replayFrames.length - 1]?.t) || 0);
+    replayPaused = true; clearInterval(replayTimer); replayTimer = null;
+    document.querySelector('#replayToggle').textContent = replayPositionMs >= (Number(replayFrames[replayFrames.length - 1]?.t) || 0) ? 'Play again' : 'Play';
+    renderReplayFrame(replayPositionMs);
+  }
+
+  function startReplay(item) {
+    if (replayMode) stopReplay(true);
+    const data = replayPayload(item);
+    if (!Array.isArray(data?.frames) || data.frames.length < 2) return;
+    replayRestoreState = { phase, snapshot, mode: document.querySelector('#modeLabel').textContent, matchbarClass: matchbar.className, overlayHidden: overlay.classList.contains('hidden'), playerIndex, players: playerIndex===0?[{name:document.querySelector('#selfName').textContent},{name:document.querySelector('#opponentName').textContent}]:[{name:document.querySelector('#opponentName').textContent},{name:document.querySelector('#selfName').textContent}] };
+    replayItem = item; replayFrames = data.frames; replayMode = true; replayPaused = false; replayPositionMs = 0;
+    if (Array.isArray(data.players) && data.players.length === 2) { playerIndex = Number(data.playerIndex) === 1 ? 1 : 0; applyPlayerIdentity(data.players,playerIndex); }
+    clearInterval(clockTimer); clearInterval(replayTimer);
+    phase = 'replay'; matchPaused = false;
+    matchbar.classList.remove('is-live','is-countdown');
+    document.querySelector('#modeLabel').textContent = 'MATCH REPLAY';
+    const seek = document.querySelector('#replaySeek'); seek.max = String(Number(replayFrames[replayFrames.length - 1].t) || 1); seek.value = '0';
+    document.querySelector('#replayBar').classList.remove('hidden');
+    overlay.classList.add('hidden');
+    replayStartedAt = performance.now();
+    renderReplayFrame(0);
+    replayTimer = setInterval(() => {
+      const end = Number(replayFrames[replayFrames.length - 1].t) || 0;
+      const position = Math.min(performance.now() - replayStartedAt, end);
+      renderReplayFrame(position);
+      if (position >= end) pauseReplay();
+    }, 40);
+    updateButtons();
+    gameColumn.scrollIntoView({behavior:'smooth',block:'center'});
+  }
+
+  function stopReplay(restore = true) {
+    clearInterval(replayTimer); replayTimer = null; replayMode = false; replayPaused = true;
+    document.querySelector('#replayBar').classList.add('hidden');
+    if (restore && replayRestoreState) {
+      phase = replayRestoreState.phase; snapshot = replayRestoreState.snapshot;
+      playerIndex = replayRestoreState.playerIndex; applyPlayerIdentity(replayRestoreState.players,playerIndex);
+      document.querySelector('#modeLabel').textContent = replayRestoreState.mode;
+      matchbar.className = replayRestoreState.matchbarClass;
+      overlay.classList.toggle('hidden', replayRestoreState.overlayHidden);
+    }
+    replayRestoreState = null; replayFrames = []; replayItem = null;
+    updateButtons(); draw(); updateScores(); updateClock(); updatePace();
   }
 
   function renderMatchHistory() {
@@ -117,7 +203,7 @@
     const list = document.querySelector('#matchHistoryList');
     list.replaceChildren();
     if (!played) { const empty = document.createElement('li'); empty.className = 'history-empty'; empty.textContent = 'Your completed free matches will appear here.'; list.append(empty); return; }
-    for (const item of records.slice(0,5)) {
+    for (const item of records.slice(0,6)) {
       const row = document.createElement('li'); row.className = 'history-row';
       const badge = document.createElement('span'); badge.className = `history-result ${item.result.toLowerCase()}`; badge.textContent = item.result === 'VICTORY' ? 'W' : item.result === 'DEFEAT' ? 'L' : 'D';
       const details = document.createElement('div'); details.className = 'history-details';
@@ -125,7 +211,11 @@
       const meta = document.createElement('small'); meta.textContent = `${new Date(item.endedAt).toLocaleDateString()} · ${formatDuration(item.duration)}`;
       details.append(opponent,meta);
       const score = document.createElement('b'); score.textContent = `${item.yourScore} : ${item.opponentScore}`;
-      row.append(badge,details,score); list.append(row);
+      const replay = document.createElement('button'); replay.type = 'button'; replay.className = 'history-replay';
+      replay.disabled = !Array.isArray(replayPayload(item)?.frames) || replayPayload(item).frames.length < 2;
+      replay.textContent = replay.disabled ? 'Unavailable' : 'Replay'; replay.setAttribute('aria-label', replay.disabled ? 'Replay unavailable for this match' : `Replay match against ${item.opponent || 'opponent'}`);
+      replay.addEventListener('click',() => startReplay(item));
+      row.append(badge,details,score,replay); list.append(row);
     }
   }
 
@@ -137,6 +227,7 @@
   function recordMatchResult(result, reason = 'normal') {
     const id = activeMatchId || crypto.randomUUID();
     if (currentUser && historySyncReady) {
+      recordingReplay = false; activeReplayFrames = [];
       activeMatchId = ''; try { sessionStorage.removeItem('snakeDuelActiveMatchId'); } catch {}
       setTimeout(() => { void loadCloudHistory(); }, 1200);
       return;
@@ -145,28 +236,30 @@
     const scores = snapshot?.scores || [];
     const duration = snapshot?.elapsedSeconds ?? elapsedSeconds;
     const opponent = document.querySelector('#opponentName').textContent || 'Guest opponent';
-    matchHistory.unshift({ id, result, reason, yourScore:Number(scores[playerIndex] || 0), opponentScore:Number(scores[1-playerIndex] || 0), duration:Number(duration) || 0, opponent, endedAt:new Date().toISOString() });
-    matchHistory = matchHistory.slice(0,20);
+    const selfName=document.querySelector('#selfName').textContent; const opponentName=document.querySelector('#opponentName').textContent;
+    const replayPlayers=playerIndex===0?[{name:selfName},{name:opponentName}]:[{name:opponentName},{name:selfName}];
+    matchHistory.unshift({ id, result, reason, yourScore:Number(scores[playerIndex] || 0), opponentScore:Number(scores[1-playerIndex] || 0), duration:Number(duration) || 0, opponent, endedAt:new Date().toISOString(), replayData:{version:1,playerIndex,players:replayPlayers,frames:activeReplayFrames.slice()} });
+    matchHistory = matchHistory.slice(0,6);
     try { localStorage.setItem(historyStorageKey(), JSON.stringify(matchHistory)); } catch {}
     renderMatchHistory();
     activeMatchId = '';
     try { sessionStorage.removeItem('snakeDuelActiveMatchId'); } catch {}
+    recordingReplay = false; activeReplayFrames = [];
   }
 
   function renderAccountState() {
-    const status=document.querySelector('#accountStatus'); const message=document.querySelector('#accountMessage'); const toggle=document.querySelector('#accountToggle'); const signOut=document.querySelector('#signOutButton'); const form=document.querySelector('#accountForm'); const nameTools=document.querySelector('#displayNameTools');
-    if (!supabaseClient) { status.textContent='Account sync is not configured yet.'; if(message)message.textContent='Add the Supabase project URL and publishable key in supabase-config.js.'; toggle.textContent='Account setup required'; signOut.hidden=true; nameTools.hidden=true; return; }
-    form.classList.toggle('is-authenticated',Boolean(currentUser) && authMode !== 'recovery');
-    nameTools.hidden=!currentUser;
+    const status=document.querySelector('#accountStatus'); const message=document.querySelector('#accountMessage'); const toggle=document.querySelector('#accountToggle'); const signOut=document.querySelector('#signOutButton'); const form=document.querySelector('#accountForm');
+    if (!supabaseClient) { status.textContent='Account sync is not configured yet.'; if(message)message.textContent='Add the Supabase project URL and publishable key in supabase-config.js.'; toggle.textContent='Account setup required'; signOut.hidden=true; return; }
+    form.classList.toggle('is-authenticated',Boolean(currentUser));
     if (currentUser) { status.textContent='Signed in as '+(currentUser.email||'player')+'.'; toggle.textContent='Account connected'; signOut.hidden=false; if(message)message.textContent=historySyncReady?'Your match history syncs to your account.':'Server history storage still needs setup in Render.'; }
-    else { status.textContent='An email account is required before joining a duel.'; toggle.textContent='Sign in or create an account'; signOut.hidden=true; }
+    else { status.textContent='Guest mode: progress is saved in this browser.'; toggle.textContent='Sign in or create an account'; signOut.hidden=true; }
   }
 
   async function loadCloudHistory() {
     if(!supabaseClient||!currentUser)return;
-    const {data,error}=await supabaseClient.from('match_history').select('match_id,opponent_name,result,your_score,opponent_score,duration_seconds,reason,created_at').order('created_at',{ascending:false}).limit(20);
+    const {data,error}=await supabaseClient.from('match_history').select('match_id,opponent_name,result,your_score,opponent_score,duration_seconds,reason,replay_data,created_at').order('created_at',{ascending:false}).limit(6);
     if(error){document.querySelector('#accountMessage').textContent='Could not load account history. Check the match_history table and its access policy.';return;}
-    cloudMatchHistory=(data||[]).map(row=>({id:row.match_id,result:row.result,opponent:row.opponent_name,yourScore:row.your_score,opponentScore:row.opponent_score,duration:row.duration_seconds,reason:row.reason,endedAt:row.created_at}));
+    cloudMatchHistory=(data||[]).map(row=>({id:row.match_id,result:row.result,opponent:row.opponent_name,yourScore:row.your_score,opponentScore:row.opponent_score,duration:row.duration_seconds,reason:row.reason,endedAt:row.created_at,replayData:row.replay_data}));
     renderMatchHistory(); renderAccountState();
   }
 
@@ -177,53 +270,23 @@
   async function initializeAuth() {
     renderAccountState();
     if(!supabaseClient)return;
-    supabaseClient.auth.onAuthStateChange((event,session)=>{
+    supabaseClient.auth.onAuthStateChange((_event,session)=>{
       currentSession=session; currentUser=session?.user||null; historySyncReady=false; cloudMatchHistory=[];
-      if(currentUser)applyAccountName(currentUser);
-      if(event==='PASSWORD_RECOVERY'){
-        setAuthMode('recovery');
-        document.querySelector('#accountForm').hidden=false;
-      }
-      renderAccountState(); renderMatchHistory(); updateButtons();
-      if(event==='PASSWORD_RECOVERY'){
-        setAccountMessage('Enter a new password to finish resetting your account.','success');
-        document.querySelector('#accountForm').scrollIntoView({behavior:'smooth',block:'center'});
-      }
-      if(!currentUser&&phase==='queued')send({type:'cancel_queue'});
+      renderAccountState(); renderMatchHistory();
       if(socket?.readyState===WebSocket.OPEN)sendHello();
       if(currentUser)void loadCloudHistory();
     });
     const {data,error}=await supabaseClient.auth.getSession();
-    if(!error){currentSession=data.session;currentUser=data.session?.user||null;if(currentUser)applyAccountName(currentUser);}
-    renderAccountState(); updateButtons();
+    if(!error){currentSession=data.session;currentUser=data.session?.user||null;}
+    renderAccountState();
     if(currentUser)void loadCloudHistory();
   }
 
-  function setAccountMessage(text, kind='') {
-    const message=document.querySelector('#accountMessage');
-    message.textContent=text;
-    message.classList.toggle('is-error',kind==='error');
-    message.classList.toggle('is-success',kind==='success');
-  }
-
   function setAuthMode(mode) {
-    authMode=mode;
-    const recovery=mode==='recovery';
-    document.querySelector('#authSubmit').textContent=mode==='signup'?'Create account':recovery?'Save new password':'Sign in';
+    authMode=mode; document.querySelector('#authSubmit').textContent=mode==='signup'?'Create account':'Sign in';
     document.querySelector('#authModeToggle').textContent=mode==='signup'?'I already have an account':'Create an account';
-    document.querySelector('#authModeToggle').hidden=recovery;
-    document.querySelector('#forgotPassword').hidden=mode!=='signin';
-    document.querySelector('#accountPasswordLabel').textContent=recovery?'New password':'Password';
-    const nameInput=document.querySelector('#signupName');
-    document.querySelector('#signupNameLabel').hidden=mode!=='signup';
-    nameInput.hidden=mode!=='signup';
-    nameInput.required=mode==='signup';
-    document.querySelector('#accountPassword').autocomplete=mode==='signup'||recovery?'new-password':'current-password';
-    document.querySelector('#accountEmailLabel').hidden=recovery;
-    document.querySelector('#accountEmail').hidden=recovery;
-    document.querySelector('#accountEmail').required=!recovery;
-    document.querySelector('#accountPassword').readOnly=false;
-    setAccountMessage(mode==='signup'?'Use at least 8 characters. You may need to confirm your email.':recovery?'Enter a new password with at least 8 characters.':'');
+    document.querySelector('#accountPassword').autocomplete=mode==='signup'?'new-password':'current-password';
+    document.querySelector('#accountMessage').textContent=mode==='signup'?'Use at least 8 characters. You may need to confirm your email.':'';
   }
 
   function setConnection(kind, text) {
@@ -362,17 +425,14 @@
       case 'auth_error':
         document.querySelector('#accountMessage').textContent=message.message||'Please sign in again.';
         break;
-      case 'auth_required':
-        setStatus(message.message||'Create an account and sign in with email before playing.');
-        document.querySelector('#accountForm').hidden=false;
-        document.querySelector('#accountForm').scrollIntoView({behavior:'smooth',block:'center'});
-        break;
       case 'match_resumed': {
         setResumeFlag(true);
         activeMatchId=message.matchId||activeMatchId;
         try{if(activeMatchId)sessionStorage.setItem('snakeDuelActiveMatchId',activeMatchId);}catch{}
         const names = applyPlayerIdentity(message.players, message.playerIndex);
         snapshot = message.state;
+        activeReplayFrames = Array.isArray(message.replayFrames) ? message.replayFrames.slice(-3000) : [];
+        recordingReplay = true;
         phase = message.phase;
         matchPaused = Boolean(message.paused);
         elapsedSeconds = snapshot?.elapsedSeconds || 0;
@@ -406,6 +466,8 @@
         phase = 'finished'; matchPaused = false; playerIndex = message.playerIndex;
         if (message.players) applyPlayerIdentity(message.players, message.playerIndex);
         snapshot = message.state || snapshot;
+        if (Array.isArray(message.replayFrames)) activeReplayFrames = message.replayFrames.slice(-3000);
+        recordingReplay = true; recordReplaySnapshot(snapshot); recordingReplay = false;
         clearInterval(clockTimer); matchbar.classList.remove('is-live','is-countdown');
         document.querySelector('#modeLabel').textContent = 'DUEL COMPLETE';
         draw(); updateScores(); updateClock(); updateButtons();
@@ -460,7 +522,7 @@
         document.querySelector('#overlayCopy').textContent = seatColorCopy || 'Take your starting position.';
         break;
       case 'match_start':
-        phase = 'playing'; matchPaused = false; snapshot = message.state; elapsedSeconds = 0;
+        phase = 'playing'; matchPaused = false; snapshot = message.state; elapsedSeconds = 0; activeReplayFrames = []; recordingReplay = true; recordReplaySnapshot(snapshot);
         overlay.classList.add('hidden'); matchbar.classList.remove('is-countdown'); matchbar.classList.add('is-live');
         document.querySelector('#modeLabel').textContent = 'LIVE FREE DUEL';
         setStatus('Duel live. Collect fruit and stay alive.');
@@ -468,7 +530,7 @@
         draw(); updateScores(); updateClock(); updateButtons();
         break;
       case 'state':
-        snapshot = message.state; phase = 'playing'; draw(); updateScores(); updateClock();
+        snapshot = message.state; phase = 'playing'; recordReplaySnapshot(snapshot); draw(); updateScores(); updateClock();
         break;
       case 'opponent_disconnected':
         phase = message.phase || phase;
@@ -511,7 +573,7 @@
         if (intentionallyLeaving) { intentionallyLeaving = false; break; }
         setResumeFlag(false);
         phase = 'finished'; matchPaused = false; snapshot = message.state || snapshot;
-        clearInterval(clockTimer); draw(); updateScores(); updateClock();
+        clearInterval(clockTimer); recordReplaySnapshot(snapshot); draw(); updateScores(); updateClock();
         recordMatchResult(message.winner===null?'DRAW':message.winner===playerIndex?'VICTORY':'DEFEAT');
         matchbar.classList.remove('is-live','is-countdown');
         document.querySelector('#modeLabel').textContent = 'DUEL COMPLETE';
@@ -530,7 +592,7 @@
       case 'opponent_left':
         setResumeFlag(false);
         phase = 'finished'; matchPaused = false; snapshot = message.state || snapshot;
-        clearInterval(clockTimer); matchbar.classList.remove('is-live','is-countdown');
+        clearInterval(clockTimer); recordReplaySnapshot(snapshot); matchbar.classList.remove('is-live','is-countdown');
         draw(); updateScores(); updateClock(); updateButtons();
         recordMatchResult('VICTORY','opponent_left');
         showResultOverlay('OPPONENT LEFT','You win by forfeit.','Your opponent disconnected. Find another free duel.','✳','Play again','VICTORY');
@@ -548,22 +610,14 @@
   function updateButtons() {
     const isQueued = phase === 'queued';
     const inMatch = phase === 'countdown' || phase === 'playing' || phase === 'reconnecting';
-    const canPlay = Boolean(currentUser && currentSession?.access_token);
     findButton.disabled = inMatch || matchPaused;
-    findButton.innerHTML = isQueued ? 'Cancel search <span>×</span>' : canPlay ? 'Find opponent <span>↗</span>' : 'Sign in to play <span>↗</span>';
+    findButton.innerHTML = isQueued ? 'Cancel search <span>×</span>' : 'Find opponent <span>↗</span>';
     startButton.disabled = inMatch || matchPaused;
-    if (!inMatch) startButton.innerHTML = canPlay ? 'Find a free duel <span>→</span>' : 'Sign in to play <span>→</span>';
   }
 
   function enterQueue() {
+    if (replayMode) stopReplay(true);
     if (phase === 'queued') { send({type:'cancel_queue'}); return; }
-    if (!currentUser || !currentSession?.access_token) {
-      setStatus('Create an account or sign in with email before joining a match.');
-      const form=document.querySelector('#accountForm'); form.hidden=false;
-      form.scrollIntoView({behavior:'smooth',block:'center'});
-      document.querySelector('#accountMessage').textContent='An email account is required to play.';
-      return;
-    }
     if (phase === 'finished') { setResumeFlag(false); phase = 'idle'; matchPaused = false; snapshot = null; matchbar.classList.remove('is-live','is-countdown'); }
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       connect();
@@ -721,108 +775,31 @@
   }
 
   document.querySelector('#accountToggle').addEventListener('click',()=>{const form=document.querySelector('#accountForm');form.hidden=!form.hidden;if(!form.hidden){document.querySelector('#accountMessage').textContent=supabaseClient?'':'Add the Supabase URL and publishable key in supabase-config.js first.';}});
+  document.querySelector('#replayToggle').addEventListener('click',()=>{
+    if (!replayMode) return;
+    if (!replayPaused) { pauseReplay(); return; }
+    const end=Number(replayFrames[replayFrames.length-1]?.t)||0;
+    if(replayPositionMs>=end)replayPositionMs=0;
+    replayPaused=false;replayStartedAt=performance.now()-replayPositionMs;
+    document.querySelector('#replayToggle').textContent='Pause';
+    replayTimer=setInterval(()=>{const position=Math.min(performance.now()-replayStartedAt,end);renderReplayFrame(position);if(position>=end)pauseReplay();},40);
+  });
+  document.querySelector('#replayExit').addEventListener('click',()=>stopReplay(true));
+  document.querySelector('#replaySeek').addEventListener('input',event=>{
+    if(!replayMode)return;
+    replayPositionMs=Number(event.target.value)||0;renderReplayFrame(replayPositionMs);
+    if(!replayPaused){replayStartedAt=performance.now()-replayPositionMs;}
+  });
   document.querySelector('#authModeToggle').addEventListener('click',()=>setAuthMode(authMode==='signin'?'signup':'signin'));
   document.querySelector('#accountForm').addEventListener('submit',async event=>{
     event.preventDefault();if(!supabaseClient){renderAccountState();return;}
-    const email=document.querySelector('#accountEmail').value.trim();
-    const requestedName=cleanPlayerName(document.querySelector('#signupName').value);
-    const password=document.querySelector('#accountPassword').value;
-    if(authMode==='signup'&&Array.from(requestedName).length<2){setAccountMessage('Choose a player name with at least 2 characters.','error');document.querySelector('#signupName').focus();return;}
-    const submit=document.querySelector('#authSubmit');
-    const resendButton=document.querySelector('#resendConfirmation');
-    submit.disabled=true;
-    setAccountMessage(authMode==='signup'?'Creating your account…':authMode==='recovery'?'Updating your password…':'Signing in…');
+    const email=document.querySelector('#accountEmail').value.trim();const password=document.querySelector('#accountPassword').value;const submit=document.querySelector('#authSubmit');const message=document.querySelector('#accountMessage');submit.disabled=true;message.textContent=authMode==='signup'?'Creating your account…':'Signing in…';
     try{
-      if(authMode==='recovery'){
-        const {error}=await supabaseClient.auth.updateUser({password});
-        if(error)throw error;
-        setAccountMessage('Your password has been updated. You can now play.','success');
-        document.querySelector('#accountForm').hidden=true;
-        return;
-      }
-      const result=authMode==='signup'
-        ?await supabaseClient.auth.signUp({email,password,options:{data:{display_name:requestedName},emailRedirectTo:location.origin+location.pathname}})
-        :await supabaseClient.auth.signInWithPassword({email,password});
+      const result=authMode==='signup'?await supabaseClient.auth.signUp({email,password,options:{data:{display_name:playerName},emailRedirectTo:location.origin+location.pathname}}):await supabaseClient.auth.signInWithPassword({email,password});
       if(result.error)throw result.error;
-      if(authMode==='signup'&&result.data.user?.identities?.length===0){
-        setAuthMode('signin');
-        resendButton.hidden=false;
-        setAccountMessage('This email is already registered. Sign in, reset your password, or resend the confirmation email.','error');
-      }else if(authMode==='signup'&&!result.data.session){
-        setPlayerName(requestedName);
-        setAccountMessage('Check your email and confirm your account, then sign in here.','success');
-        resendButton.hidden=false;
-      }else{
-        if(authMode==='signup')setPlayerName(requestedName);
-        setAccountMessage('Account connected. Loading your match history…','success');
-        resendButton.hidden=true;
-        document.querySelector('#accountForm').hidden=true;
-      }
-    }catch(error){
-      const errorText=error.message||'Could not connect your account.';
-      const emailUnconfirmed=error.code==='email_not_confirmed'||/email.*not confirmed|not confirmed/i.test(errorText);
-      if(authMode==='signup'&&/already registered|already exists/i.test(errorText)){
-        setAuthMode('signin');
-        resendButton.hidden=false;
-        setAccountMessage('This email is already registered. Sign in, reset your password, or resend the confirmation email.','error');
-      }else{
-        setAccountMessage(errorText,'error');
-        if(authMode==='signup'||emailUnconfirmed)resendButton.hidden=false;
-      }
-    }finally{submit.disabled=false;}
-  });
-  document.querySelector('#forgotPassword').addEventListener('click',async()=>{
-    const email=document.querySelector('#accountEmail').value.trim();
-    const button=document.querySelector('#forgotPassword');
-    if(!email){setAccountMessage('Enter your email address first.','error');document.querySelector('#accountEmail').focus();return;}
-    button.disabled=true;
-    setAccountMessage('Sending a password reset email…');
-    try{
-      const {error}=await supabaseClient.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
-      if(error)throw error;
-      setAccountMessage('If an account exists for this email, a password reset link will be sent.','success');
-    }catch(error){setAccountMessage(error.message||'Could not send the reset email.','error');}
-    finally{button.disabled=false;}
-  });
-  document.querySelector('#resendConfirmation').addEventListener('click',async()=>{
-    const email=document.querySelector('#accountEmail').value.trim();const button=document.querySelector('#resendConfirmation');
-    if(!email){setAccountMessage('Enter your email address first.','error');document.querySelector('#accountEmail').focus();return;}
-    button.disabled=true;setAccountMessage('Sending a new confirmation email…');
-    try{const {error}=await supabaseClient.auth.resend({type:'signup',email,options:{emailRedirectTo:location.origin+location.pathname}});if(error)throw error;setAccountMessage('A new confirmation email was sent. Use the newest email link.','success');}
-    catch(error){setAccountMessage(error.message||'Could not resend the confirmation email.','error');}
-    finally{button.disabled=false;}
-  });
-  document.querySelector('#displayNameTools').hidden=!currentUser;
-  document.querySelector('#editDisplayNameButton').addEventListener('click',()=>{
-    document.querySelector('#displayNameInput').value=playerName;
-    document.querySelector('#displayNameForm').hidden=false;
-    document.querySelector('#editDisplayNameButton').hidden=true;
-    document.querySelector('#displayNameInput').focus();
-  });
-  document.querySelector('#cancelDisplayNameButton').addEventListener('click',()=>{
-    document.querySelector('#displayNameForm').hidden=true;
-    document.querySelector('#editDisplayNameButton').hidden=false;
-    document.querySelector('#displayNameMessage').textContent='';
-  });
-  document.querySelector('#displayNameForm').addEventListener('submit',async event=>{
-    event.preventDefault();
-    const name=cleanPlayerName(document.querySelector('#displayNameInput').value);
-    const message=document.querySelector('#displayNameMessage');
-    const save=document.querySelector('#saveDisplayNameButton');
-    if(Array.from(name).length<2){message.textContent='Choose a name with at least 2 characters.';message.className='is-error';return;}
-    save.disabled=true;message.className='';message.textContent='Saving your player name…';
-    try{
-      const {data,error}=await supabaseClient.auth.updateUser({data:{display_name:name}});
-      if(error)throw error;
-      currentUser=data.user||currentUser;
-      setPlayerName(name);
-      renderMatchHistory();
-      if(socket?.readyState===WebSocket.OPEN)sendHello();
-      message.className='is-success';message.textContent='Your player name has been updated.';
-      document.querySelector('#displayNameForm').hidden=true;
-      document.querySelector('#editDisplayNameButton').hidden=false;
-    }catch(error){message.className='is-error';message.textContent=error.message||'Could not save your player name.';}
-    finally{save.disabled=false;}
+      if(authMode==='signup'&&!result.data.session){message.textContent='Check your email and confirm your account, then sign in here.';}
+      else{message.textContent='Account connected. Loading your match history…';document.querySelector('#accountForm').hidden=true;}
+    }catch(error){message.textContent=error.message||'Could not connect your account.';}finally{submit.disabled=false;}
   });
   document.querySelector('#signOutButton').addEventListener('click',async()=>{if(!supabaseClient)return;const {error}=await supabaseClient.auth.signOut();document.querySelector('#accountMessage').textContent=error?error.message:'Signed out. Guest stats remain in this browser.';});
   setAuthMode('signin');
@@ -832,6 +809,7 @@
   document.addEventListener('fullscreenchange', updateFullscreenButton);
   document.addEventListener('webkitfullscreenchange', updateFullscreenButton);
   document.querySelector('#restartButton').addEventListener('click', () => {
+    if (replayMode) { stopReplay(true); return; }
     if (phase === 'queued') { send({type:'cancel_queue'}); return; }
     if (phase === 'playing' || phase === 'countdown') { recordMatchResult('DEFEAT','left_match'); setResumeFlag(false); intentionallyLeaving=true; send({type:'leave_match'}); phase='idle'; snapshot=null; clearInterval(clockTimer); }
     showOverlay('FREE MATCHMAKING','Find your opponent.','Join the queue and get matched with another player online.');
@@ -841,10 +819,6 @@
   });
 
   document.addEventListener('keydown', event => {
-    const editableSelector='input, textarea, select, [contenteditable="true"]';
-    const eventTargetIsEditable=event.target instanceof Element&&event.target.closest(editableSelector);
-    const activeElementIsEditable=document.activeElement instanceof Element&&document.activeElement.closest(editableSelector);
-    if(eventTargetIsEditable||activeElementIsEditable)return;
     if(event.key==='Escape'&&gameColumn.classList.contains('is-expanded')){gameColumn.classList.remove('is-expanded');updateFullscreenButton();return;}
     const keys = {ArrowUp:'up',w:'up',W:'up',ArrowDown:'down',s:'down',S:'down',ArrowLeft:'left',a:'left',A:'left',ArrowRight:'right',d:'right',D:'right'};
     const direction = keys[event.key];

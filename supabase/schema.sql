@@ -8,6 +8,7 @@ create table if not exists public.match_history (
   opponent_score integer not null default 0 check (opponent_score >= 0),
   duration_seconds integer not null default 0 check (duration_seconds >= 0),
   reason text not null default 'normal',
+  replay_data jsonb not null default '{"version":1,"frames":[]}'::jsonb,
   created_at timestamptz not null default now(),
   primary key (match_id, user_id)
 );
@@ -23,3 +24,32 @@ on public.match_history
 for select
 to authenticated
 using ((select auth.uid()) = user_id);
+
+-- Keep only each account's six newest matches, including their replay payloads.
+create or replace function public.trim_match_history_to_six()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  delete from public.match_history as history
+  where history.ctid in (
+    select ranked.ctid
+    from (
+      select ctid, row_number() over (order by created_at desc, match_id desc) as row_number
+      from public.match_history
+      where user_id = new.user_id
+    ) as ranked
+    where ranked.row_number > 6
+  );
+  return new;
+end;
+$$;
+
+revoke all on function public.trim_match_history_to_six() from public, anon, authenticated;
+drop trigger if exists trim_match_history_to_six on public.match_history;
+create trigger trim_match_history_to_six
+after insert on public.match_history
+for each row execute function public.trim_match_history_to_six();
+
