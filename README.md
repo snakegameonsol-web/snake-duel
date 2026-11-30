@@ -1,11 +1,11 @@
 # Snake Duel
 
-A free, real-time, head-to-head Snake prototype. This version supports guest play and optional Supabase email accounts. It has no deposits, cash prizes, or blockchain.
+A free, real-time, head-to-head Snake prototype. Players must create and sign in to a Supabase account with email before joining a match. It has no deposits, cash prizes, or blockchain.
 
 ## What's included
 
 - Responsive browser game and matchmaking lobby.
-- Guest players join one free queue; two different guest IDs are paired.
+- Signed-in email accounts can join the free queue; the server verifies each account before matching players.
 - Synchronized three-second start and server-authoritative movement, food, collisions, scores, and winner.
 - WebSocket heartbeat, queue cancellation, a 15-second reconnect grace period, and same-tick draw handling.
 - Render blueprint for the match server.
@@ -17,8 +17,8 @@ A free, real-time, head-to-head Snake prototype. This version supports guest pla
 - A wall, your own body, or the opponent's body is fatal.
 - If both snakes crash on the same tick, the match is a draw.
 - If a player disconnects, the match pauses for 15 seconds; if they do not return, the other player wins by forfeit.
-- The first two different guest IDs in the queue are matched. Matchmaking identity is per browser tab; Supabase accounts are used for saved match history, not to change queue rules.
-- A guest profile keeps the name and recent free-match history in this browser using local storage. It does not sync between devices or browsers.
+- The first two different signed-in players in the queue are matched. Two browser tabs signed in to the same account cannot be matched against each other.
+- Completed match history for signed-in players syncs to Supabase.
 
 ## Deploy the match server on Render
 
