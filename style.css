@@ -190,4 +190,7 @@
 .replay-bar input{flex:1;min-width:50px;accent-color:var(--lime)}
 .replay-bar button{border:1px solid #3b4b3d;border-radius:6px;background:#101712;color:#dce8d6;padding:6px 9px;font:600 9px var(--sans);cursor:pointer;white-space:nowrap}
 .replay-bar button:hover{border-color:var(--lime);color:var(--lime)}
+.find-button{position:relative;z-index:1;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.find-button span{pointer-events:none}
 @media(max-width:560px){.history-row{grid-template-columns:22px minmax(0,1fr) auto auto;gap:5px}.history-replay{padding:5px;font-size:7px}.replay-bar{gap:6px;padding:8px}.replay-bar>span{font-size:8px}.replay-bar button{padding:6px;font-size:8px}}
+@media(max-width:560px){.find-button{height:50px;font-size:12px;touch-action:manipulation}}

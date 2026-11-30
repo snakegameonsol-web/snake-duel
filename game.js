@@ -37,6 +37,7 @@
   let cloudMatchHistory = [];
   let currentSession = null;
   let currentUser = null;
+  let authReady = false;
   let historySyncReady = false;
   let authMode = 'signin';
   let playerIndex = 0;
@@ -196,7 +197,7 @@
     const wins = records.filter(item => item.result === 'VICTORY').length;
     document.querySelector('#recordHeading').textContent = playerName;
     const storageLabel = document.querySelector('#recordStorageLabel');
-    storageLabel.textContent = currentUser && historySyncReady ? 'ACCOUNT SYNC' : currentUser ? 'LOCAL ONLY' : 'THIS BROWSER';
+    storageLabel.textContent = currentUser && historySyncReady ? 'ACCOUNT SYNC' : currentUser ? 'LOCAL ONLY' : 'ACCOUNT REQUIRED';
     document.querySelector('#recordPlayed').textContent = String(played);
     document.querySelector('#recordWins').textContent = String(wins);
     document.querySelector('#recordWinRate').textContent = `${played ? Math.round(wins / played * 100) : 0}%`;
@@ -249,10 +250,10 @@
 
   function renderAccountState() {
     const status=document.querySelector('#accountStatus'); const message=document.querySelector('#accountMessage'); const toggle=document.querySelector('#accountToggle'); const signOut=document.querySelector('#signOutButton'); const form=document.querySelector('#accountForm');
-    if (!supabaseClient) { status.textContent='Account sync is not configured yet.'; if(message)message.textContent='Add the Supabase project URL and publishable key in supabase-config.js.'; toggle.textContent='Account setup required'; signOut.hidden=true; return; }
+    if (!supabaseClient) { status.textContent='An email account is required to play.'; if(message)message.textContent='Email sign-in is not configured. Set the Supabase URL and Publishable key in supabase-config.js.'; toggle.textContent='Account setup required'; signOut.hidden=true; return; }
     form.classList.toggle('is-authenticated',Boolean(currentUser));
     if (currentUser) { status.textContent='Signed in as '+(currentUser.email||'player')+'.'; toggle.textContent='Account connected'; signOut.hidden=false; if(message)message.textContent=historySyncReady?'Your match history syncs to your account.':'Server history storage still needs setup in Render.'; }
-    else { status.textContent='Guest mode: progress is saved in this browser.'; toggle.textContent='Sign in or create an account'; signOut.hidden=true; }
+    else { status.textContent='Sign in with your email to join a match.'; toggle.textContent='Sign in or create an account'; signOut.hidden=true; }
   }
 
   async function loadCloudHistory() {
@@ -269,17 +270,35 @@
 
   async function initializeAuth() {
     renderAccountState();
-    if(!supabaseClient)return;
+    if(!supabaseClient){authReady=true;return;}
     supabaseClient.auth.onAuthStateChange((_event,session)=>{
       currentSession=session; currentUser=session?.user||null; historySyncReady=false; cloudMatchHistory=[];
+      authReady=true;
       renderAccountState(); renderMatchHistory();
       if(socket?.readyState===WebSocket.OPEN)sendHello();
       if(currentUser)void loadCloudHistory();
     });
-    const {data,error}=await supabaseClient.auth.getSession();
-    if(!error){currentSession=data.session;currentUser=data.session?.user||null;}
+    try {
+      const {data,error}=await supabaseClient.auth.getSession();
+      if(!error){currentSession=data.session;currentUser=data.session?.user||null;}
+    } catch { currentSession=null; currentUser=null; }
+    authReady=true;
     renderAccountState();
     if(currentUser)void loadCloudHistory();
+  }
+
+  function promptForAccount() {
+    const form=document.querySelector('#accountForm');
+    if(form.hidden)form.hidden=false;
+    const message=document.querySelector('#accountMessage');
+    message.textContent=!supabaseClient
+      ? 'Email sign-in is not configured yet. The game requires a verified account.'
+      : !authReady
+        ? 'Checking your sign-in status. Please try again in a moment.'
+        : 'Sign in or create an account with your email before joining a match.';
+    updateButtons();
+    document.querySelector('.account-panel').scrollIntoView({behavior:'smooth',block:'center'});
+    setStatus('Sign in with your email account to find an opponent.');
   }
 
   function setAuthMode(mode) {
@@ -425,6 +444,9 @@
       case 'auth_error':
         document.querySelector('#accountMessage').textContent=message.message||'Please sign in again.';
         break;
+      case 'auth_required':
+        promptForAccount();
+        break;
       case 'match_resumed': {
         setResumeFlag(true);
         activeMatchId=message.matchId||activeMatchId;
@@ -508,6 +530,7 @@
         activeMatchId=message.matchId||crypto.randomUUID();
         try{sessionStorage.setItem('snakeDuelActiveMatchId',activeMatchId);}catch{}
         phase = 'countdown'; matchPaused = false;
+        setConnection('online','ONLINE');
         const { opponentName } = applyPlayerIdentity(message.players, message.playerIndex);
         setStatus(`Matched with ${opponentName}. Get ready!`);
         updateButtons();
@@ -574,6 +597,7 @@
         setResumeFlag(false);
         phase = 'finished'; matchPaused = false; snapshot = message.state || snapshot;
         clearInterval(clockTimer); recordReplaySnapshot(snapshot); draw(); updateScores(); updateClock();
+        setConnection('online','ONLINE');
         recordMatchResult(message.winner===null?'DRAW':message.winner===playerIndex?'VICTORY':'DEFEAT');
         matchbar.classList.remove('is-live','is-countdown');
         document.querySelector('#modeLabel').textContent = 'DUEL COMPLETE';
@@ -593,6 +617,7 @@
         setResumeFlag(false);
         phase = 'finished'; matchPaused = false; snapshot = message.state || snapshot;
         clearInterval(clockTimer); recordReplaySnapshot(snapshot); matchbar.classList.remove('is-live','is-countdown');
+        setConnection('online','ONLINE');
         draw(); updateScores(); updateClock(); updateButtons();
         recordMatchResult('VICTORY','opponent_left');
         showResultOverlay('OPPONENT LEFT','You win by forfeit.','Your opponent disconnected. Find another free duel.','✳','Play again','VICTORY');
@@ -616,6 +641,7 @@
   }
 
   function enterQueue() {
+    if (!currentUser || !currentSession?.access_token) { promptForAccount(); return; }
     if (replayMode) stopReplay(true);
     if (phase === 'queued') { send({type:'cancel_queue'}); return; }
     if (phase === 'finished') { setResumeFlag(false); phase = 'idle'; matchPaused = false; snapshot = null; matchbar.classList.remove('is-live','is-countdown'); }
@@ -803,8 +829,16 @@
   });
   document.querySelector('#signOutButton').addEventListener('click',async()=>{if(!supabaseClient)return;const {error}=await supabaseClient.auth.signOut();document.querySelector('#accountMessage').textContent=error?error.message:'Signed out. Guest stats remain in this browser.';});
   setAuthMode('signin');
-  findButton.addEventListener('click', enterQueue);
-  startButton.addEventListener('click', enterQueue);
+  function bindActivation(button, action) {
+    let ignoreClickUntil=0;
+    button.addEventListener('pointerup',event=>{
+      if(event.pointerType!=='touch'&&event.pointerType!=='pen')return;
+      event.preventDefault(); ignoreClickUntil=performance.now()+800; action();
+    });
+    button.addEventListener('click',()=>{if(performance.now()<ignoreClickUntil)return;action();});
+  }
+  bindActivation(findButton, enterQueue);
+  bindActivation(startButton, enterQueue);
   fullscreenButton.addEventListener('click', toggleFullscreen);
   document.addEventListener('fullscreenchange', updateFullscreenButton);
   document.addEventListener('webkitfullscreenchange', updateFullscreenButton);

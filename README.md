@@ -1,14 +1,14 @@
 # Snake Duel
 
-A free, real-time, head-to-head Snake prototype. This version supports guest play and optional Supabase email accounts. It has no deposits, cash prizes, or blockchain.
+A free, real-time, head-to-head Snake prototype. Players must create or sign in to a Supabase email account before matchmaking. It has no deposits, cash prizes, or blockchain.
 
 ## What's included
 
 - Responsive browser game and matchmaking lobby.
-- Guest players join one free queue; two different guest IDs are paired.
+- Signed-in players join one free queue; different accounts are paired.
 - Synchronized three-second start and server-authoritative movement, food, collisions, scores, and winner.
 - WebSocket heartbeat, queue cancellation, a 15-second reconnect grace period, and same-tick draw handling.
-- Replay controls for the six most recent matches, with compact server-recorded snapshots for signed-in accounts and browser-local recordings for guests.
+- Replay controls for the six most recent matches, with compact server-recorded snapshots for signed-in accounts. Local records from an earlier guest-play version may still remain in a browser.
 - Render blueprint for the match server.
 
 ## Match rules in this prototype
@@ -18,8 +18,7 @@ A free, real-time, head-to-head Snake prototype. This version supports guest pla
 - A wall, your own body, or the opponent's body is fatal.
 - If both snakes crash on the same tick, the match is a draw.
 - If a player disconnects, the match pauses for 15 seconds; if they do not return, the other player wins by forfeit.
-- The first two different guest IDs in the queue are matched. Matchmaking identity is per browser tab; Supabase accounts are used for saved match history, not to change queue rules.
-- A guest profile keeps the name and recent free-match history in this browser using local storage. It does not sync between devices or browsers.
+- Only players with a valid Supabase email sign-in can join the queue. The match server verifies each access token before matchmaking, so the browser alone cannot bypass the account requirement.
 
 ## Deploy the match server on Render
 
@@ -39,13 +38,13 @@ The game is intentionally an early free-play MVP. Before cash matches, add payme
 
 ## Supabase accounts and cloud match history
 
-This step adds email/password accounts and stores completed match results for signed-in players. Match results are written by the match server; browser clients can read only the signed-in user's rows through Row Level Security. Guest match history remains local to the browser.
+Email/password accounts are required for matchmaking. Match results are written by the match server; browser clients can read only the signed-in user's rows through Row Level Security. Local records from earlier guest-play versions may remain visible in that browser.
 
 1. In the Supabase SQL Editor, run supabase/schema.sql.
 2. In Supabase Project Settings, copy the Project URL and Publishable key into supabase-config.js. The publishable key is public; never put a service-role or secret key in this file.
 3. In Supabase Authentication URL Configuration, set the Site URL and allowed Redirect URL to https://snakegameonsol-web.github.io/.
 4. In the Render service Environment settings, add SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY. Keep the secret key only in Render's private environment settings. Redeploy the match server after saving.
-5. Commit and push supabase-config.js and the project files so GitHub Pages updates. Create an account, confirm the email if prompted, then sign in before joining a match for the server to save it to the account.
+5. Commit and push supabase-config.js and the project files so GitHub Pages updates. Create an account, confirm the email if prompted, then sign in before joining a match.
 
 The UI uses the Supabase JavaScript client from the official CDN. The SQL grants authenticated users read access only to their own records; it grants result writes to the server role only.
 

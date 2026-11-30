@@ -520,6 +520,10 @@ async function handleMessage(client, payload) {
   }
   await client.identityReady;
   if (message.type === 'join_queue') {
+    if (!client.accountId || client.authStatus !== 'authenticated') {
+      send(client, { type: 'auth_required', message: 'Sign in with your email before joining a match.' });
+      return;
+    }
     queueClient(client, message.name);
   } else if (message.type === 'cancel_queue') {
     removeFromQueue(client);
