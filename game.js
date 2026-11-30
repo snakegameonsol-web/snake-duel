@@ -679,9 +679,17 @@
     try{
       const result=authMode==='signup'?await supabaseClient.auth.signUp({email,password,options:{data:{display_name:playerName},emailRedirectTo:location.origin+location.pathname}}):await supabaseClient.auth.signInWithPassword({email,password});
       if(result.error)throw result.error;
-      if(authMode==='signup'&&!result.data.session){message.textContent='Check your email and confirm your account, then sign in here.';}
-      else{message.textContent='Account connected. Loading your match history…';document.querySelector('#accountForm').hidden=true;}
-    }catch(error){message.textContent=error.message||'Could not connect your account.';}finally{submit.disabled=false;}
+      if(authMode==='signup'&&!result.data.session){message.textContent='Check your email and confirm your account, then sign in here.';document.querySelector('#resendConfirmation').hidden=false;}
+      else{message.textContent='Account connected. Loading your match history…';document.querySelector('#resendConfirmation').hidden=true;document.querySelector('#accountForm').hidden=true;}
+    }catch(error){message.textContent=error.message||'Could not connect your account.';if(authMode==='signup'||/confirm/i.test(error.message||''))document.querySelector('#resendConfirmation').hidden=false;}finally{submit.disabled=false;}
+  });
+  document.querySelector('#resendConfirmation').addEventListener('click',async()=>{
+    const email=document.querySelector('#accountEmail').value.trim();const button=document.querySelector('#resendConfirmation');const message=document.querySelector('#accountMessage');
+    if(!email){message.textContent='Enter your email address first.';document.querySelector('#accountEmail').focus();return;}
+    button.disabled=true;message.textContent='Sending a new confirmation email…';
+    try{const {error}=await supabaseClient.auth.resend({type:'signup',email,options:{emailRedirectTo:location.origin+location.pathname}});if(error)throw error;message.textContent='A new confirmation email was sent. Use the newest email link.';}
+    catch(error){message.textContent=error.message||'Could not resend the confirmation email.';}
+    finally{button.disabled=false;}
   });
   document.querySelector('#signOutButton').addEventListener('click',async()=>{if(!supabaseClient)return;const {error}=await supabaseClient.auth.signOut();document.querySelector('#accountMessage').textContent=error?error.message:'Signed out. Guest stats remain in this browser.';});
   setAuthMode('signin');
