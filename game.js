@@ -841,7 +841,10 @@
   });
 
   document.addEventListener('keydown', event => {
-    if(event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]'))return;
+    const editableSelector='input, textarea, select, [contenteditable="true"]';
+    const eventTargetIsEditable=event.target instanceof Element&&event.target.closest(editableSelector);
+    const activeElementIsEditable=document.activeElement instanceof Element&&document.activeElement.closest(editableSelector);
+    if(eventTargetIsEditable||activeElementIsEditable)return;
     if(event.key==='Escape'&&gameColumn.classList.contains('is-expanded')){gameColumn.classList.remove('is-expanded');updateFullscreenButton();return;}
     const keys = {ArrowUp:'up',w:'up',W:'up',ArrowDown:'down',s:'down',S:'down',ArrowLeft:'left',a:'left',A:'left',ArrowRight:'right',d:'right',D:'right'};
     const direction = keys[event.key];
