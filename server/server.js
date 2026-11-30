@@ -120,6 +120,10 @@ function findPair() {
 }
 
 function queueClient(client, name) {
+  if (!client.accountId) {
+    send(client, { type: 'auth_required', message: 'Create an account and sign in with email before joining a match.' });
+    return;
+  }
   if (!client.playerId) {
     send(client, { type: 'error', message: 'Reconnect to the server before joining the queue.' });
     return;
@@ -470,6 +474,11 @@ async function processHello(client, message, requestId) {
   if (client.identityRequestId !== requestId) return;
   client.accountId = auth.accountId;
   client.authStatus = auth.status;
+  if (client.queued && !client.accountId) {
+    removeFromQueue(client);
+    send(client, { type: 'queue_cancelled' });
+    send(client, { type: 'auth_required', message: 'Your sign-in is required to keep searching for a match.' });
+  }
   send(client, { type: 'welcome', playerId: client.playerId, name: client.name, authenticated: Boolean(client.accountId), authStatus: auth.status, historySyncReady: Boolean(client.accountId && SUPABASE_URL && SUPABASE_SECRET_KEY) });
   if (message.accessToken && auth.status === 'invalid') send(client, { type: 'auth_error', message: 'Your login session expired. Sign in again to sync match history.' });
   if (resumeDisconnectedPlayer(client) || (message.resumeMatch && resumeActivePlayer(client))) return;
