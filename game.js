@@ -69,13 +69,32 @@
     } catch { return 'guest-profile'; }
   }
 
+  function cleanPlayerName(value) {
+    return typeof value === 'string' ? value.replace(/[<>\\u0000-\\u001f]/g,'').trim().replace(/\\s+/g,' ').slice(0,20) : '';
+  }
+
+  function isLegacyAutoName(value) {
+    return /^(LimeFox|MintDash|QuickTail|NightOwl|GreenComet|SwiftSnake)-\\d{2}$/.test(value || '');
+  }
+
+  function setPlayerName(value) {
+    const cleaned=cleanPlayerName(value);
+    if(!cleaned)return false;
+    playerName=cleaned;
+    try{localStorage.setItem('snakeDuelGuestName',cleaned);}catch{}
+    return true;
+  }
+
+  function applyAccountName(user) {
+    const accountName=cleanPlayerName(user?.user_metadata?.display_name);
+    if(accountName)setPlayerName(isLegacyAutoName(accountName)?'Player':accountName);
+  }
+
   function getPlayerName() {
-    const names = ['LimeFox','MintDash','QuickTail','NightOwl','GreenComet','SwiftSnake'];
     try {
-      let saved = localStorage.getItem('snakeDuelGuestName');
-      if (!saved) { saved = `${names[Math.floor(Math.random()*names.length)]}-${Math.floor(10+Math.random()*90)}`; localStorage.setItem('snakeDuelGuestName', saved); }
-      return saved.slice(0, 20);
-    } catch { return `${names[Math.floor(Math.random()*names.length)]}-${Math.floor(10+Math.random()*90)}`; }
+      const saved = cleanPlayerName(localStorage.getItem('snakeDuelGuestName') || '');
+      return saved && !isLegacyAutoName(saved) ? saved : 'Player';
+    } catch { return 'Player'; }
   }
 
   function historyStorageKey() { return `snakeDuelHistory:${profileId}`; }
@@ -135,9 +154,10 @@
   }
 
   function renderAccountState() {
-    const status=document.querySelector('#accountStatus'); const message=document.querySelector('#accountMessage'); const toggle=document.querySelector('#accountToggle'); const signOut=document.querySelector('#signOutButton'); const form=document.querySelector('#accountForm');
-    if (!supabaseClient) { status.textContent='Account sync is not configured yet.'; if(message)message.textContent='Add the Supabase project URL and publishable key in supabase-config.js.'; toggle.textContent='Account setup required'; signOut.hidden=true; return; }
+    const status=document.querySelector('#accountStatus'); const message=document.querySelector('#accountMessage'); const toggle=document.querySelector('#accountToggle'); const signOut=document.querySelector('#signOutButton'); const form=document.querySelector('#accountForm'); const nameTools=document.querySelector('#displayNameTools');
+    if (!supabaseClient) { status.textContent='Account sync is not configured yet.'; if(message)message.textContent='Add the Supabase project URL and publishable key in supabase-config.js.'; toggle.textContent='Account setup required'; signOut.hidden=true; nameTools.hidden=true; return; }
     form.classList.toggle('is-authenticated',Boolean(currentUser) && authMode !== 'recovery');
+    nameTools.hidden=!currentUser;
     if (currentUser) { status.textContent='Signed in as '+(currentUser.email||'player')+'.'; toggle.textContent='Account connected'; signOut.hidden=false; if(message)message.textContent=historySyncReady?'Your match history syncs to your account.':'Server history storage still needs setup in Render.'; }
     else { status.textContent='An email account is required before joining a duel.'; toggle.textContent='Sign in or create an account'; signOut.hidden=true; }
   }
@@ -159,6 +179,7 @@
     if(!supabaseClient)return;
     supabaseClient.auth.onAuthStateChange((event,session)=>{
       currentSession=session; currentUser=session?.user||null; historySyncReady=false; cloudMatchHistory=[];
+      if(currentUser)applyAccountName(currentUser);
       if(event==='PASSWORD_RECOVERY'){
         setAuthMode('recovery');
         document.querySelector('#accountForm').hidden=false;
@@ -173,7 +194,7 @@
       if(currentUser)void loadCloudHistory();
     });
     const {data,error}=await supabaseClient.auth.getSession();
-    if(!error){currentSession=data.session;currentUser=data.session?.user||null;}
+    if(!error){currentSession=data.session;currentUser=data.session?.user||null;if(currentUser)applyAccountName(currentUser);}
     renderAccountState(); updateButtons();
     if(currentUser)void loadCloudHistory();
   }
@@ -193,6 +214,10 @@
     document.querySelector('#authModeToggle').hidden=recovery;
     document.querySelector('#forgotPassword').hidden=mode!=='signin';
     document.querySelector('#accountPasswordLabel').textContent=recovery?'New password':'Password';
+    const nameInput=document.querySelector('#signupName');
+    document.querySelector('#signupNameLabel').hidden=mode!=='signup';
+    nameInput.hidden=mode!=='signup';
+    nameInput.required=mode==='signup';
     document.querySelector('#accountPassword').autocomplete=mode==='signup'||recovery?'new-password':'current-password';
     document.querySelector('#accountEmailLabel').hidden=recovery;
     document.querySelector('#accountEmail').hidden=recovery;
@@ -700,7 +725,9 @@
   document.querySelector('#accountForm').addEventListener('submit',async event=>{
     event.preventDefault();if(!supabaseClient){renderAccountState();return;}
     const email=document.querySelector('#accountEmail').value.trim();
+    const requestedName=cleanPlayerName(document.querySelector('#signupName').value);
     const password=document.querySelector('#accountPassword').value;
+    if(authMode==='signup'&&Array.from(requestedName).length<2){setAccountMessage('Choose a player name with at least 2 characters.','error');document.querySelector('#signupName').focus();return;}
     const submit=document.querySelector('#authSubmit');
     const resendButton=document.querySelector('#resendConfirmation');
     submit.disabled=true;
@@ -714,7 +741,7 @@
         return;
       }
       const result=authMode==='signup'
-        ?await supabaseClient.auth.signUp({email,password,options:{data:{display_name:playerName},emailRedirectTo:location.origin+location.pathname}})
+        ?await supabaseClient.auth.signUp({email,password,options:{data:{display_name:requestedName},emailRedirectTo:location.origin+location.pathname}})
         :await supabaseClient.auth.signInWithPassword({email,password});
       if(result.error)throw result.error;
       if(authMode==='signup'&&result.data.user?.identities?.length===0){
@@ -722,9 +749,11 @@
         resendButton.hidden=false;
         setAccountMessage('This email is already registered. Sign in, reset your password, or resend the confirmation email.','error');
       }else if(authMode==='signup'&&!result.data.session){
+        setPlayerName(requestedName);
         setAccountMessage('Check your email and confirm your account, then sign in here.','success');
         resendButton.hidden=false;
       }else{
+        if(authMode==='signup')setPlayerName(requestedName);
         setAccountMessage('Account connected. Loading your match history…','success');
         resendButton.hidden=true;
         document.querySelector('#accountForm').hidden=true;
@@ -762,6 +791,38 @@
     try{const {error}=await supabaseClient.auth.resend({type:'signup',email,options:{emailRedirectTo:location.origin+location.pathname}});if(error)throw error;setAccountMessage('A new confirmation email was sent. Use the newest email link.','success');}
     catch(error){setAccountMessage(error.message||'Could not resend the confirmation email.','error');}
     finally{button.disabled=false;}
+  });
+  document.querySelector('#displayNameTools').hidden=!currentUser;
+  document.querySelector('#editDisplayNameButton').addEventListener('click',()=>{
+    document.querySelector('#displayNameInput').value=playerName;
+    document.querySelector('#displayNameForm').hidden=false;
+    document.querySelector('#editDisplayNameButton').hidden=true;
+    document.querySelector('#displayNameInput').focus();
+  });
+  document.querySelector('#cancelDisplayNameButton').addEventListener('click',()=>{
+    document.querySelector('#displayNameForm').hidden=true;
+    document.querySelector('#editDisplayNameButton').hidden=false;
+    document.querySelector('#displayNameMessage').textContent='';
+  });
+  document.querySelector('#displayNameForm').addEventListener('submit',async event=>{
+    event.preventDefault();
+    const name=cleanPlayerName(document.querySelector('#displayNameInput').value);
+    const message=document.querySelector('#displayNameMessage');
+    const save=document.querySelector('#saveDisplayNameButton');
+    if(Array.from(name).length<2){message.textContent='Choose a name with at least 2 characters.';message.className='is-error';return;}
+    save.disabled=true;message.className='';message.textContent='Saving your player name…';
+    try{
+      const {data,error}=await supabaseClient.auth.updateUser({data:{display_name:name}});
+      if(error)throw error;
+      currentUser=data.user||currentUser;
+      setPlayerName(name);
+      renderMatchHistory();
+      if(socket?.readyState===WebSocket.OPEN)sendHello();
+      message.className='is-success';message.textContent='Your player name has been updated.';
+      document.querySelector('#displayNameForm').hidden=true;
+      document.querySelector('#editDisplayNameButton').hidden=false;
+    }catch(error){message.className='is-error';message.textContent=error.message||'Could not save your player name.';}
+    finally{save.disabled=false;}
   });
   document.querySelector('#signOutButton').addEventListener('click',async()=>{if(!supabaseClient)return;const {error}=await supabaseClient.auth.signOut();document.querySelector('#accountMessage').textContent=error?error.message:'Signed out. Guest stats remain in this browser.';});
   setAuthMode('signin');
