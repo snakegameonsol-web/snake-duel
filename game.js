@@ -195,7 +195,8 @@
     const records = currentUser && historySyncReady ? cloudMatchHistory : matchHistory;
     const played = records.length;
     const wins = records.filter(item => item.result === 'VICTORY').length;
-    document.querySelector('#recordHeading').textContent = playerName;
+    const accountName = currentUser?.user_metadata?.display_name || currentUser?.email || '';
+    document.querySelector('#recordHeading').textContent = currentUser ? accountName : 'Not signed in';
     const storageLabel = document.querySelector('#recordStorageLabel');
     storageLabel.textContent = currentUser && historySyncReady ? 'ACCOUNT SYNC' : currentUser ? 'LOCAL ONLY' : 'ACCOUNT REQUIRED';
     document.querySelector('#recordPlayed').textContent = String(played);
@@ -249,11 +250,26 @@
   }
 
   function renderAccountState() {
-    const status=document.querySelector('#accountStatus'); const message=document.querySelector('#accountMessage'); const toggle=document.querySelector('#accountToggle'); const signOut=document.querySelector('#signOutButton'); const form=document.querySelector('#accountForm');
-    if (!supabaseClient) { status.textContent='An email account is required to play.'; if(message)message.textContent='Email sign-in is not configured. Set the Supabase URL and Publishable key in supabase-config.js.'; toggle.textContent='Account setup required'; signOut.hidden=true; return; }
+    const status=document.querySelector('#accountStatus'); const toggle=document.querySelector('#accountToggle'); const signOut=document.querySelector('#signOutButton'); const form=document.querySelector('#accountForm');
+    if (!supabaseClient) { status.textContent='An email account is required to play.'; status.classList.add('is-error'); toggle.textContent='Account setup required'; signOut.hidden=true; return; }
+    status.classList.remove('is-error');
     form.classList.toggle('is-authenticated',Boolean(currentUser));
-    if (currentUser) { status.textContent='Signed in as '+(currentUser.email||'player')+'.'; toggle.textContent='Account connected'; signOut.hidden=false; if(message)message.textContent=historySyncReady?'Your match history syncs to your account.':'Server history storage still needs setup in Render.'; }
+    if (currentUser) { status.textContent='Signed in as '+(currentUser.email||'player')+'.'; toggle.textContent='Account connected'; signOut.hidden=false; }
     else { status.textContent='Sign in with your email to join a match.'; toggle.textContent='Sign in or create an account'; signOut.hidden=true; }
+  }
+
+  function setAccountMessage(text, kind = '') {
+    const message=document.querySelector('#accountMessage');
+    message.textContent=text;
+    message.classList.toggle('is-error',kind==='error'||kind==='warning');
+    message.classList.toggle('is-success',kind==='success');
+  }
+
+  function friendlyAuthError(error) {
+    const raw=error?.message||'Could not connect your account.';
+    if(/email not confirmed/i.test(raw)) return 'Email not confirmed. Check your inbox and confirm your email before signing in.';
+    if(/already registered|user already registered|already exists/i.test(raw)) return 'This email already has an account. Sign in instead.';
+    return raw;
   }
 
   async function loadCloudHistory() {
@@ -288,16 +304,17 @@
   }
 
   function promptForAccount() {
-    const form=document.querySelector('#accountForm');
-    if(form.hidden)form.hidden=false;
-    const message=document.querySelector('#accountMessage');
-    message.textContent=!supabaseClient
+    const dialog=document.querySelector('#authDialog');
+    setAuthMode('signin');
+    document.querySelector('#authDialogTitle').textContent='Sign in to play';
+    document.querySelector('#authDialogCopy').textContent='Sign in to your account, or create a new one to find an opponent.';
+    setAccountMessage(!supabaseClient
       ? 'Email sign-in is not configured yet. The game requires a verified account.'
       : !authReady
         ? 'Checking your sign-in status. Please try again in a moment.'
-        : 'Sign in or create an account with your email before joining a match.';
+        : 'Sign in or create an account with your email before joining a match.', 'warning');
+    if(!dialog.open)dialog.showModal();
     updateButtons();
-    document.querySelector('.account-panel').scrollIntoView({behavior:'smooth',block:'center'});
     setStatus('Sign in with your email account to find an opponent.');
   }
 
@@ -305,7 +322,7 @@
     authMode=mode; document.querySelector('#authSubmit').textContent=mode==='signup'?'Create account':'Sign in';
     document.querySelector('#authModeToggle').textContent=mode==='signup'?'I already have an account':'Create an account';
     document.querySelector('#accountPassword').autocomplete=mode==='signup'?'new-password':'current-password';
-    document.querySelector('#accountMessage').textContent=mode==='signup'?'Use at least 8 characters. You may need to confirm your email.':'';
+    setAccountMessage(mode==='signup'?'Use at least 8 characters. You may need to confirm your email.':'');
   }
 
   function setConnection(kind, text) {
@@ -800,7 +817,15 @@
     updateFullscreenButton();
   }
 
-  document.querySelector('#accountToggle').addEventListener('click',()=>{const form=document.querySelector('#accountForm');form.hidden=!form.hidden;if(!form.hidden){document.querySelector('#accountMessage').textContent=supabaseClient?'':'Add the Supabase URL and publishable key in supabase-config.js first.';}});
+  document.querySelector('#accountToggle').addEventListener('click',()=>{
+    const dialog=document.querySelector('#authDialog');
+    if(!currentUser){setAuthMode('signin');document.querySelector('#authDialogTitle').textContent='Sign in to play';document.querySelector('#authDialogCopy').textContent='Sign in to your account, or create a new one to find an opponent.';}
+    if(!supabaseClient)setAccountMessage('Email sign-in is not configured. The game requires a verified account.','error');
+    else if(!currentUser)setAccountMessage('Create an account or sign in to join a match.','warning');
+    if(!dialog.open)dialog.showModal();
+  });
+  document.querySelector('#authDialogClose').addEventListener('click',()=>document.querySelector('#authDialog').close());
+  document.querySelector('#authDialog').addEventListener('click',event=>{if(event.target===event.currentTarget)event.currentTarget.close();});
   document.querySelector('#replayToggle').addEventListener('click',()=>{
     if (!replayMode) return;
     if (!replayPaused) { pauseReplay(); return; }
@@ -818,16 +843,16 @@
   });
   document.querySelector('#authModeToggle').addEventListener('click',()=>setAuthMode(authMode==='signin'?'signup':'signin'));
   document.querySelector('#accountForm').addEventListener('submit',async event=>{
-    event.preventDefault();if(!supabaseClient){renderAccountState();return;}
-    const email=document.querySelector('#accountEmail').value.trim();const password=document.querySelector('#accountPassword').value;const submit=document.querySelector('#authSubmit');const message=document.querySelector('#accountMessage');submit.disabled=true;message.textContent=authMode==='signup'?'Creating your account…':'Signing in…';
+    event.preventDefault();if(!supabaseClient){setAccountMessage('Email sign-in is not configured. The game requires a verified account.','error');return;}
+    const email=document.querySelector('#accountEmail').value.trim();const password=document.querySelector('#accountPassword').value;const submit=document.querySelector('#authSubmit');submit.disabled=true;setAccountMessage(authMode==='signup'?'Creating your account…':'Signing in…');
     try{
       const result=authMode==='signup'?await supabaseClient.auth.signUp({email,password,options:{data:{display_name:playerName},emailRedirectTo:location.origin+location.pathname}}):await supabaseClient.auth.signInWithPassword({email,password});
       if(result.error)throw result.error;
-      if(authMode==='signup'&&!result.data.session){message.textContent='Check your email and confirm your account, then sign in here.';}
-      else{message.textContent='Account connected. Loading your match history…';document.querySelector('#accountForm').hidden=true;}
-    }catch(error){message.textContent=error.message||'Could not connect your account.';}finally{submit.disabled=false;}
+      if(authMode==='signup'&&!result.data.session){setAccountMessage('Check your email and confirm your account, then sign in here.','warning');}
+      else{setAccountMessage('Account connected. Loading your match history…','success');document.querySelector('#authDialog').close();}
+    }catch(error){setAccountMessage(friendlyAuthError(error),'error');}finally{submit.disabled=false;}
   });
-  document.querySelector('#signOutButton').addEventListener('click',async()=>{if(!supabaseClient)return;const {error}=await supabaseClient.auth.signOut();document.querySelector('#accountMessage').textContent=error?error.message:'Signed out. Guest stats remain in this browser.';});
+  document.querySelector('#signOutButton').addEventListener('click',async()=>{if(!supabaseClient)return;const {error}=await supabaseClient.auth.signOut();if(error)setAccountMessage(error.message,'error');else{document.querySelector('#authDialog').close();setAccountMessage('Signed out. Sign in again before joining a match.','warning');}});
   setAuthMode('signin');
   function bindActivation(button, action) {
     let ignoreClickUntil=0;
@@ -866,3 +891,4 @@
   draw(); updateButtons(); updateFullscreenButton();
   initializeAuth().then(()=>connect()).catch(()=>connect());
 })();
+
