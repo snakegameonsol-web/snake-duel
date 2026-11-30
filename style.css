@@ -269,3 +269,13 @@ footer{font-size:9px}
   .account-form input{font-size:16px;min-height:50px}
   .account-form>p{font-size:13px}
 }
+
+
+/* Authentication feedback and password recovery controls. */
+.account-form>p.is-error{color:#ff8c86;font-size:15px!important;font-weight:800;line-height:1.55}
+.account-form>p.is-success{color:#c6fa72;font-size:13px!important;font-weight:700}
+.account-form.is-authenticated #forgotPassword{display:none!important}
+@media(max-width:560px){
+ .account-form>p.is-error{font-size:16px!important}
+ .account-form>p.is-success{font-size:14px!important}
+}
