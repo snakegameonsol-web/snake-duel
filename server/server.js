@@ -17,6 +17,7 @@ const SUPABASE_PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || '';
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || '';
 const MAX_CLIENTS = 500;
 const MAX_MESSAGE_BYTES = 8192;
+const MAX_REPLAY_FRAMES = 3000;
 const ALLOWED_ORIGINS = new Set(
   (process.env.ALLOWED_ORIGINS || 'https://snakegameonsol-web.github.io,http://localhost:5500,http://127.0.0.1:5500')
     .split(',').map(value => value.trim()).filter(Boolean)
@@ -79,7 +80,7 @@ async function persistMatchHistory(match, winner, state, options = {}) {
   const rows = match.players.flatMap((player, index) => {
     const userId = accountIds[index];
     if (!userId) return [];
-    return [{ match_id: match.id, user_id: userId, opponent_name: cleanName(match.players[1-index].name), result: winner === null ? 'DRAW' : winner === index ? 'VICTORY' : 'DEFEAT', your_score: Number(state.scores[index] || 0), opponent_score: Number(state.scores[1-index] || 0), duration_seconds: Number(state.elapsedSeconds || 0), reason: options.reason || (options.forfeitIndex !== undefined ? 'forfeit' : winner === null ? 'draw' : 'normal') }];
+    return [{ match_id: match.id, user_id: userId, opponent_name: cleanName(match.players[1-index].name), result: winner === null ? 'DRAW' : winner === index ? 'VICTORY' : 'DEFEAT', your_score: Number(state.scores[index] || 0), opponent_score: Number(state.scores[1-index] || 0), duration_seconds: Number(state.elapsedSeconds || 0), reason: options.reason || (options.forfeitIndex !== undefined ? 'forfeit' : winner === null ? 'draw' : 'normal'), replay_data: { version: 1, playerIndex: index, players: match.players.map(player => ({ name: player.name })), frames: match.replayFrames || [] } }];
   });
   if (!rows.length) return;
   try {
@@ -120,10 +121,6 @@ function findPair() {
 }
 
 function queueClient(client, name) {
-  if (!client.accountId) {
-    send(client, { type: 'auth_required', message: 'Create an account and sign in with email before joining a match.' });
-    return;
-  }
   if (!client.playerId) {
     send(client, { type: 'error', message: 'Reconnect to the server before joining the queue.' });
     return;
@@ -171,10 +168,31 @@ function publicState(match) {
   return {
     snakes: match.snakes.map(snake => ({ body: snake.body, direction: snake.direction, alive: snake.alive })),
     scores: match.scores,
+    elapsedMs,
     speedMultipliers: match.scores.map(score => Math.round((BASE_MOVE_MS / moveInterval(score)) * 10) / 10),
     food: match.food,
     elapsedSeconds: Math.floor(elapsedMs / 1000)
   };
+}
+
+function recordReplayFrame(match, state) {
+  if (!match.replayFrames) match.replayFrames = [];
+  const frame = {
+    t: Math.max(0, Number(state.elapsedMs) || 0),
+    s: state.scores.map(score => Number(score) || 0),
+    n: state.snakes.map(snake => ({
+      b: snake.body.map(point => point.y * BOARD + point.x),
+      d: snake.direction.x === 1 ? 1 : snake.direction.y === 1 ? 2 : snake.direction.x === -1 ? 3 : 0,
+      a: Boolean(snake.alive)
+    })),
+    f: state.food ? state.food.y * BOARD + state.food.x : null
+  };
+  const previous = match.replayFrames[match.replayFrames.length - 1];
+  if (previous && previous.t === frame.t) match.replayFrames[match.replayFrames.length - 1] = frame;
+  else {
+    match.replayFrames = match.replayFrames.filter((_item, index) => index % 2 === 0);
+    match.replayFrames.push(frame);
+  }
 }
 
 function createMatch(first, second) {
@@ -185,7 +203,7 @@ function createMatch(first, second) {
       makeSnake(5, 7, DIRECTIONS.right, DIRECTIONS.left),
       makeSnake(19, 17, DIRECTIONS.left, DIRECTIONS.right)
     ],
-    scores: [0, 0], food: null, startedAt: 0, tickTimer: null,
+    scores: [0, 0], food: null, startedAt: 0, tickTimer: null, replayFrames: [],
     countdownTimer: null, countdownSeconds: COUNTDOWN_SECONDS,
     disconnected: new Map(), paused: false, pausedAt: null, pausedDurationMs: 0
   };
@@ -233,6 +251,7 @@ function startMatch(match) {
   match.startedAt = Date.now();
   match.snakes.forEach(snake => { snake.lastMovedAt = match.startedAt; });
   const state = publicState(match);
+  recordReplayFrame(match, state);
   match.players.forEach(player => send(player, { type: 'match_start', state }));
   scheduleNextTick(match);
 }
@@ -292,6 +311,7 @@ function tickMatch(match) {
   });
   if (eating.some(Boolean)) match.food = makeFood(match.snakes);
   const state = publicState(match);
+  recordReplayFrame(match, state);
   match.players.forEach(player => send(player, { type: 'state', state }));
   if (!match.food) finishMatch(match, match.scores[0] === match.scores[1] ? null : (match.scores[0] > match.scores[1] ? 0 : 1));
 }
@@ -329,6 +349,7 @@ function finishMatch(match, winner, options = {}) {
   clearMatchReconnects(match);
   matches.delete(match.id);
   const state = publicState(match);
+  recordReplayFrame(match, state);
   void persistMatchHistory(match, winner, state, options);
   match.players.forEach((player, index) => {
     player.match = null;
@@ -351,7 +372,7 @@ function leaveMatch(client) {
   finishMatch(match, winner, { forfeitIndex: quitterIndex, reason: 'forfeit' });
   if (disconnectedOpponent) {
     rememberExpiredSession(disconnectedOpponent.playerId, {
-      type: 'match_expired', winner: quitterIndex, playerIndex: winner, state, reason: 'opponent_left',
+      type: 'match_expired', winner: quitterIndex, playerIndex: winner, state, reason: 'opponent_left', replayFrames: match.replayFrames || [],
       players: match.players.map(player => ({ name: player.name }))
     });
   }
@@ -416,7 +437,8 @@ function resumeDisconnectedPlayer(client) {
   const players = match.players.map(player => ({ name: player.name }));
   send(client, {
     type: 'match_resumed', matchId: match.id, playerIndex: index, players,
-    phase: match.phase, paused: match.paused, countdownSeconds: match.countdownSeconds, state
+    phase: match.phase, paused: match.paused, countdownSeconds: match.countdownSeconds, state,
+    replayFrames: match.replayFrames || []
   });
   send(match.players[1 - index], {
     type: 'opponent_reconnected', phase: match.phase,
@@ -454,7 +476,7 @@ function expireDisconnectedPlayer(match, index, client) {
     finishMatch(match, null);
     for (const [playerIndex, player] of disconnectedPlayers) {
       rememberExpiredSession(player.playerId, {
-        type: 'match_expired', winner: null, playerIndex, state, reason: 'both_disconnected',
+      type: 'match_expired', winner: null, playerIndex, state, reason: 'both_disconnected', replayFrames: match.replayFrames || [],
         players: match.players.map(item => ({ name: item.name }))
       });
     }
@@ -462,7 +484,7 @@ function expireDisconnectedPlayer(match, index, client) {
   }
   finishMatch(match, otherIndex, { forfeitIndex: index, reason: 'reconnect_timeout' });
   rememberExpiredSession(client.playerId, {
-    type: 'match_expired', winner: otherIndex, playerIndex: index, state, reason: 'reconnect_timeout',
+    type: 'match_expired', winner: otherIndex, playerIndex: index, state, reason: 'reconnect_timeout', replayFrames: match.replayFrames || [],
     players: match.players.map(player => ({ name: player.name }))
   });
 }
@@ -474,18 +496,13 @@ async function processHello(client, message, requestId) {
   if (client.identityRequestId !== requestId) return;
   client.accountId = auth.accountId;
   client.authStatus = auth.status;
-  if (client.queued && !client.accountId) {
-    removeFromQueue(client);
-    send(client, { type: 'queue_cancelled' });
-    send(client, { type: 'auth_required', message: 'Your sign-in is required to keep searching for a match.' });
-  }
   send(client, { type: 'welcome', playerId: client.playerId, name: client.name, authenticated: Boolean(client.accountId), authStatus: auth.status, historySyncReady: Boolean(client.accountId && SUPABASE_URL && SUPABASE_SECRET_KEY) });
   if (message.accessToken && auth.status === 'invalid') send(client, { type: 'auth_error', message: 'Your login session expired. Sign in again to sync match history.' });
   if (resumeDisconnectedPlayer(client) || (message.resumeMatch && resumeActivePlayer(client))) return;
   const expired = expiredSessions.get(client.playerId);
   if (expired && expired.expiresAt > Date.now()) {
     clearTimeout(expired.timer); expiredSessions.delete(client.playerId);
-    send(client, { type: expired.type, winner: expired.winner, playerIndex: expired.playerIndex, state: expired.state, reason: expired.reason, players: expired.players });
+    send(client, { type: expired.type, winner: expired.winner, playerIndex: expired.playerIndex, state: expired.state, reason: expired.reason, players: expired.players, replayFrames: expired.replayFrames || [] });
   } else if (message.resumeMatch) send(client, { type: 'resume_unavailable' });
 }
 
