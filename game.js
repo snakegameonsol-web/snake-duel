@@ -194,6 +194,9 @@
     document.querySelector('#forgotPassword').hidden=mode!=='signin';
     document.querySelector('#accountPasswordLabel').textContent=recovery?'New password':'Password';
     document.querySelector('#accountPassword').autocomplete=mode==='signup'||recovery?'new-password':'current-password';
+    document.querySelector('#accountEmailLabel').hidden=recovery;
+    document.querySelector('#accountEmail').hidden=recovery;
+    document.querySelector('#accountEmail').required=!recovery;
     document.querySelector('#accountPassword').readOnly=false;
     setAccountMessage(mode==='signup'?'Use at least 8 characters. You may need to confirm your email.':recovery?'Enter a new password with at least 8 characters.':'');
   }
