@@ -335,6 +335,7 @@
     document.querySelector('#forgotPasswordButton').hidden=mode!=='signin';
     document.querySelector('label[for="accountPassword"]').textContent=isRecovery?'New password':'Password';
     document.querySelector('#accountPassword').autocomplete=mode==='signin'?'current-password':'new-password';
+    document.querySelector('#accountForm').classList.toggle('is-authenticated',Boolean(currentUser)&&!isRecovery);
     setAccountMessage(mode==='signup'||isRecovery?'Use at least 8 characters.':'');
   }
 
