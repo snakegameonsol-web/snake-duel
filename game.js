@@ -293,6 +293,14 @@
       renderAccountState(); renderMatchHistory();
       if(socket?.readyState===WebSocket.OPEN)sendHello();
       if(currentUser)void loadCloudHistory();
+      if(_event==='PASSWORD_RECOVERY'){
+        setAuthMode('recovery');
+        document.querySelector('#authDialogTitle').textContent='Reset your password';
+        document.querySelector('#authDialogCopy').textContent='Choose a new password for your account.';
+        setAccountMessage('Enter a new password with at least 8 characters.','warning');
+        const dialog=document.querySelector('#authDialog');
+        if(!dialog.open)dialog.showModal();
+      }
     });
     try {
       const {data,error}=await supabaseClient.auth.getSession();
@@ -319,10 +327,15 @@
   }
 
   function setAuthMode(mode) {
-    authMode=mode; document.querySelector('#authSubmit').textContent=mode==='signup'?'Create account':'Sign in';
+    authMode=mode;
+    const isRecovery=mode==='recovery';
+    document.querySelector('#authSubmit').textContent=isRecovery?'Save new password':mode==='signup'?'Create account':'Sign in';
     document.querySelector('#authModeToggle').textContent=mode==='signup'?'I already have an account':'Create an account';
-    document.querySelector('#accountPassword').autocomplete=mode==='signup'?'new-password':'current-password';
-    setAccountMessage(mode==='signup'?'Use at least 8 characters. You may need to confirm your email.':'');
+    document.querySelector('#authModeToggle').hidden=isRecovery;
+    document.querySelector('#forgotPasswordButton').hidden=mode!=='signin';
+    document.querySelector('label[for="accountPassword"]').textContent=isRecovery?'New password':'Password';
+    document.querySelector('#accountPassword').autocomplete=mode==='signin'?'current-password':'new-password';
+    setAccountMessage(mode==='signup'||isRecovery?'Use at least 8 characters.':'');
   }
 
   function setConnection(kind, text) {
@@ -841,11 +854,37 @@
     replayPositionMs=Number(event.target.value)||0;renderReplayFrame(replayPositionMs);
     if(!replayPaused){replayStartedAt=performance.now()-replayPositionMs;}
   });
-  document.querySelector('#authModeToggle').addEventListener('click',()=>setAuthMode(authMode==='signin'?'signup':'signin'));
+  document.querySelector('#authModeToggle').addEventListener('click',()=>setAuthMode(authMode==='signup'?'signin':'signup'));
+  document.querySelector('#forgotPasswordButton').addEventListener('click',async()=>{
+    if(!supabaseClient){setAccountMessage('Email sign-in is not configured.','error');return;}
+    const emailInput=document.querySelector('#accountEmail');
+    const email=emailInput.value.trim();
+    if(!email||!emailInput.checkValidity()){
+      setAccountMessage('Enter a valid email address first.','error');
+      emailInput.focus();
+      return;
+    }
+    const button=document.querySelector('#forgotPasswordButton');
+    button.disabled=true;
+    setAccountMessage('Sending password reset email…');
+    try{
+      const {error}=await supabaseClient.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+      if(error)throw error;
+      setAccountMessage('If an account exists for this email, a password reset link has been sent. Check your inbox.','success');
+    }catch(error){setAccountMessage(friendlyAuthError(error),'error');}
+    finally{button.disabled=false;}
+  });
   document.querySelector('#accountForm').addEventListener('submit',async event=>{
     event.preventDefault();if(!supabaseClient){setAccountMessage('Email sign-in is not configured. The game requires a verified account.','error');return;}
-    const email=document.querySelector('#accountEmail').value.trim();const password=document.querySelector('#accountPassword').value;const submit=document.querySelector('#authSubmit');submit.disabled=true;setAccountMessage(authMode==='signup'?'Creating your account…':'Signing in…');
+    const email=document.querySelector('#accountEmail').value.trim();const password=document.querySelector('#accountPassword').value;const submit=document.querySelector('#authSubmit');submit.disabled=true;setAccountMessage(authMode==='recovery'?'Updating your password…':authMode==='signup'?'Creating your account…':'Signing in…');
     try{
+      if(authMode==='recovery'){
+        const {error}=await supabaseClient.auth.updateUser({password});
+        if(error)throw error;
+        setAccountMessage('Your password has been changed. You can now sign in with it.','success');
+        document.querySelector('#authDialog').close();
+        return;
+      }
       const result=authMode==='signup'?await supabaseClient.auth.signUp({email,password,options:{data:{display_name:playerName},emailRedirectTo:location.origin+location.pathname}}):await supabaseClient.auth.signInWithPassword({email,password});
       if(result.error)throw result.error;
       if(authMode==='signup'&&!result.data.session){setAccountMessage('Check your email and confirm your account, then sign in here.','warning');}
@@ -879,6 +918,8 @@
 
   document.addEventListener('keydown', event => {
     if(event.key==='Escape'&&gameColumn.classList.contains('is-expanded')){gameColumn.classList.remove('is-expanded');updateFullscreenButton();return;}
+    const target=event.target;
+    if(target instanceof HTMLElement && (target.isContentEditable || target.closest('input,textarea,select,[contenteditable="true"]')))return;
     const keys = {ArrowUp:'up',w:'up',W:'up',ArrowDown:'down',s:'down',S:'down',ArrowLeft:'left',a:'left',A:'left',ArrowRight:'right',d:'right',D:'right'};
     const direction = keys[event.key];
     if(direction){event.preventDefault();sendTurn(direction);}
