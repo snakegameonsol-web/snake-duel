@@ -137,7 +137,7 @@
   function renderAccountState() {
     const status=document.querySelector('#accountStatus'); const message=document.querySelector('#accountMessage'); const toggle=document.querySelector('#accountToggle'); const signOut=document.querySelector('#signOutButton'); const form=document.querySelector('#accountForm');
     if (!supabaseClient) { status.textContent='Account sync is not configured yet.'; if(message)message.textContent='Add the Supabase project URL and publishable key in supabase-config.js.'; toggle.textContent='Account setup required'; signOut.hidden=true; return; }
-    form.classList.toggle('is-authenticated',Boolean(currentUser));
+    form.classList.toggle('is-authenticated',Boolean(currentUser) && authMode !== 'recovery');
     if (currentUser) { status.textContent='Signed in as '+(currentUser.email||'player')+'.'; toggle.textContent='Account connected'; signOut.hidden=false; if(message)message.textContent=historySyncReady?'Your match history syncs to your account.':'Server history storage still needs setup in Render.'; }
     else { status.textContent='An email account is required before joining a duel.'; toggle.textContent='Sign in or create an account'; signOut.hidden=true; }
   }
@@ -157,9 +157,17 @@
   async function initializeAuth() {
     renderAccountState();
     if(!supabaseClient)return;
-    supabaseClient.auth.onAuthStateChange((_event,session)=>{
+    supabaseClient.auth.onAuthStateChange((event,session)=>{
       currentSession=session; currentUser=session?.user||null; historySyncReady=false; cloudMatchHistory=[];
+      if(event==='PASSWORD_RECOVERY'){
+        setAuthMode('recovery');
+        document.querySelector('#accountForm').hidden=false;
+      }
       renderAccountState(); renderMatchHistory(); updateButtons();
+      if(event==='PASSWORD_RECOVERY'){
+        setAccountMessage('Enter a new password to finish resetting your account.','success');
+        document.querySelector('#accountForm').scrollIntoView({behavior:'smooth',block:'center'});
+      }
       if(!currentUser&&phase==='queued')send({type:'cancel_queue'});
       if(socket?.readyState===WebSocket.OPEN)sendHello();
       if(currentUser)void loadCloudHistory();
@@ -170,11 +178,24 @@
     if(currentUser)void loadCloudHistory();
   }
 
+  function setAccountMessage(text, kind='') {
+    const message=document.querySelector('#accountMessage');
+    message.textContent=text;
+    message.classList.toggle('is-error',kind==='error');
+    message.classList.toggle('is-success',kind==='success');
+  }
+
   function setAuthMode(mode) {
-    authMode=mode; document.querySelector('#authSubmit').textContent=mode==='signup'?'Create account':'Sign in';
+    authMode=mode;
+    const recovery=mode==='recovery';
+    document.querySelector('#authSubmit').textContent=mode==='signup'?'Create account':recovery?'Save new password':'Sign in';
     document.querySelector('#authModeToggle').textContent=mode==='signup'?'I already have an account':'Create an account';
-    document.querySelector('#accountPassword').autocomplete=mode==='signup'?'new-password':'current-password';
-    document.querySelector('#accountMessage').textContent=mode==='signup'?'Use at least 8 characters. You may need to confirm your email.':'';
+    document.querySelector('#authModeToggle').hidden=recovery;
+    document.querySelector('#forgotPassword').hidden=mode!=='signin';
+    document.querySelector('#accountPasswordLabel').textContent=recovery?'New password':'Password';
+    document.querySelector('#accountPassword').autocomplete=mode==='signup'||recovery?'new-password':'current-password';
+    document.querySelector('#accountPassword').readOnly=false;
+    setAccountMessage(mode==='signup'?'Use at least 8 characters. You may need to confirm your email.':recovery?'Enter a new password with at least 8 characters.':'');
   }
 
   function setConnection(kind, text) {
@@ -675,20 +696,68 @@
   document.querySelector('#authModeToggle').addEventListener('click',()=>setAuthMode(authMode==='signin'?'signup':'signin'));
   document.querySelector('#accountForm').addEventListener('submit',async event=>{
     event.preventDefault();if(!supabaseClient){renderAccountState();return;}
-    const email=document.querySelector('#accountEmail').value.trim();const password=document.querySelector('#accountPassword').value;const submit=document.querySelector('#authSubmit');const message=document.querySelector('#accountMessage');submit.disabled=true;message.textContent=authMode==='signup'?'Creating your account…':'Signing in…';
+    const email=document.querySelector('#accountEmail').value.trim();
+    const password=document.querySelector('#accountPassword').value;
+    const submit=document.querySelector('#authSubmit');
+    const resendButton=document.querySelector('#resendConfirmation');
+    submit.disabled=true;
+    setAccountMessage(authMode==='signup'?'Creating your account…':authMode==='recovery'?'Updating your password…':'Signing in…');
     try{
-      const result=authMode==='signup'?await supabaseClient.auth.signUp({email,password,options:{data:{display_name:playerName},emailRedirectTo:location.origin+location.pathname}}):await supabaseClient.auth.signInWithPassword({email,password});
+      if(authMode==='recovery'){
+        const {error}=await supabaseClient.auth.updateUser({password});
+        if(error)throw error;
+        setAccountMessage('Your password has been updated. You can now play.','success');
+        document.querySelector('#accountForm').hidden=true;
+        return;
+      }
+      const result=authMode==='signup'
+        ?await supabaseClient.auth.signUp({email,password,options:{data:{display_name:playerName},emailRedirectTo:location.origin+location.pathname}})
+        :await supabaseClient.auth.signInWithPassword({email,password});
       if(result.error)throw result.error;
-      if(authMode==='signup'&&!result.data.session){message.textContent='Check your email and confirm your account, then sign in here.';document.querySelector('#resendConfirmation').hidden=false;}
-      else{message.textContent='Account connected. Loading your match history…';document.querySelector('#resendConfirmation').hidden=true;document.querySelector('#accountForm').hidden=true;}
-    }catch(error){message.textContent=error.message||'Could not connect your account.';if(authMode==='signup'||/confirm/i.test(error.message||''))document.querySelector('#resendConfirmation').hidden=false;}finally{submit.disabled=false;}
+      if(authMode==='signup'&&result.data.user?.identities?.length===0){
+        setAuthMode('signin');
+        resendButton.hidden=false;
+        setAccountMessage('This email is already registered. Sign in, reset your password, or resend the confirmation email.','error');
+      }else if(authMode==='signup'&&!result.data.session){
+        setAccountMessage('Check your email and confirm your account, then sign in here.','success');
+        resendButton.hidden=false;
+      }else{
+        setAccountMessage('Account connected. Loading your match history…','success');
+        resendButton.hidden=true;
+        document.querySelector('#accountForm').hidden=true;
+      }
+    }catch(error){
+      const errorText=error.message||'Could not connect your account.';
+      const emailUnconfirmed=error.code==='email_not_confirmed'||/email.*not confirmed|not confirmed/i.test(errorText);
+      if(authMode==='signup'&&/already registered|already exists/i.test(errorText)){
+        setAuthMode('signin');
+        resendButton.hidden=false;
+        setAccountMessage('This email is already registered. Sign in, reset your password, or resend the confirmation email.','error');
+      }else{
+        setAccountMessage(errorText,'error');
+        if(authMode==='signup'||emailUnconfirmed)resendButton.hidden=false;
+      }
+    }finally{submit.disabled=false;}
+  });
+  document.querySelector('#forgotPassword').addEventListener('click',async()=>{
+    const email=document.querySelector('#accountEmail').value.trim();
+    const button=document.querySelector('#forgotPassword');
+    if(!email){setAccountMessage('Enter your email address first.','error');document.querySelector('#accountEmail').focus();return;}
+    button.disabled=true;
+    setAccountMessage('Sending a password reset email…');
+    try{
+      const {error}=await supabaseClient.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+      if(error)throw error;
+      setAccountMessage('If an account exists for this email, a password reset link will be sent.','success');
+    }catch(error){setAccountMessage(error.message||'Could not send the reset email.','error');}
+    finally{button.disabled=false;}
   });
   document.querySelector('#resendConfirmation').addEventListener('click',async()=>{
-    const email=document.querySelector('#accountEmail').value.trim();const button=document.querySelector('#resendConfirmation');const message=document.querySelector('#accountMessage');
-    if(!email){message.textContent='Enter your email address first.';document.querySelector('#accountEmail').focus();return;}
-    button.disabled=true;message.textContent='Sending a new confirmation email…';
-    try{const {error}=await supabaseClient.auth.resend({type:'signup',email,options:{emailRedirectTo:location.origin+location.pathname}});if(error)throw error;message.textContent='A new confirmation email was sent. Use the newest email link.';}
-    catch(error){message.textContent=error.message||'Could not resend the confirmation email.';}
+    const email=document.querySelector('#accountEmail').value.trim();const button=document.querySelector('#resendConfirmation');
+    if(!email){setAccountMessage('Enter your email address first.','error');document.querySelector('#accountEmail').focus();return;}
+    button.disabled=true;setAccountMessage('Sending a new confirmation email…');
+    try{const {error}=await supabaseClient.auth.resend({type:'signup',email,options:{emailRedirectTo:location.origin+location.pathname}});if(error)throw error;setAccountMessage('A new confirmation email was sent. Use the newest email link.','success');}
+    catch(error){setAccountMessage(error.message||'Could not resend the confirmation email.','error');}
     finally{button.disabled=false;}
   });
   document.querySelector('#signOutButton').addEventListener('click',async()=>{if(!supabaseClient)return;const {error}=await supabaseClient.auth.signOut();document.querySelector('#accountMessage').textContent=error?error.message:'Signed out. Guest stats remain in this browser.';});
