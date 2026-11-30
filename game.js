@@ -139,7 +139,7 @@
     if (!supabaseClient) { status.textContent='Account sync is not configured yet.'; if(message)message.textContent='Add the Supabase project URL and publishable key in supabase-config.js.'; toggle.textContent='Account setup required'; signOut.hidden=true; return; }
     form.classList.toggle('is-authenticated',Boolean(currentUser));
     if (currentUser) { status.textContent='Signed in as '+(currentUser.email||'player')+'.'; toggle.textContent='Account connected'; signOut.hidden=false; if(message)message.textContent=historySyncReady?'Your match history syncs to your account.':'Server history storage still needs setup in Render.'; }
-    else { status.textContent='Guest mode: progress is saved in this browser.'; toggle.textContent='Sign in or create an account'; signOut.hidden=true; }
+    else { status.textContent='An email account is required before joining a duel.'; toggle.textContent='Sign in or create an account'; signOut.hidden=true; }
   }
 
   async function loadCloudHistory() {
@@ -159,13 +159,14 @@
     if(!supabaseClient)return;
     supabaseClient.auth.onAuthStateChange((_event,session)=>{
       currentSession=session; currentUser=session?.user||null; historySyncReady=false; cloudMatchHistory=[];
-      renderAccountState(); renderMatchHistory();
+      renderAccountState(); renderMatchHistory(); updateButtons();
+      if(!currentUser&&phase==='queued')send({type:'cancel_queue'});
       if(socket?.readyState===WebSocket.OPEN)sendHello();
       if(currentUser)void loadCloudHistory();
     });
     const {data,error}=await supabaseClient.auth.getSession();
     if(!error){currentSession=data.session;currentUser=data.session?.user||null;}
-    renderAccountState();
+    renderAccountState(); updateButtons();
     if(currentUser)void loadCloudHistory();
   }
 
@@ -311,6 +312,11 @@
         break;
       case 'auth_error':
         document.querySelector('#accountMessage').textContent=message.message||'Please sign in again.';
+        break;
+      case 'auth_required':
+        setStatus(message.message||'Create an account and sign in with email before playing.');
+        document.querySelector('#accountForm').hidden=false;
+        document.querySelector('#accountForm').scrollIntoView({behavior:'smooth',block:'center'});
         break;
       case 'match_resumed': {
         setResumeFlag(true);
@@ -493,13 +499,22 @@
   function updateButtons() {
     const isQueued = phase === 'queued';
     const inMatch = phase === 'countdown' || phase === 'playing' || phase === 'reconnecting';
+    const canPlay = Boolean(currentUser && currentSession?.access_token);
     findButton.disabled = inMatch || matchPaused;
-    findButton.innerHTML = isQueued ? 'Cancel search <span>×</span>' : 'Find opponent <span>↗</span>';
+    findButton.innerHTML = isQueued ? 'Cancel search <span>×</span>' : canPlay ? 'Find opponent <span>↗</span>' : 'Sign in to play <span>↗</span>';
     startButton.disabled = inMatch || matchPaused;
+    if (!inMatch) startButton.innerHTML = canPlay ? 'Find a free duel <span>→</span>' : 'Sign in to play <span>→</span>';
   }
 
   function enterQueue() {
     if (phase === 'queued') { send({type:'cancel_queue'}); return; }
+    if (!currentUser || !currentSession?.access_token) {
+      setStatus('Create an account or sign in with email before joining a match.');
+      const form=document.querySelector('#accountForm'); form.hidden=false;
+      form.scrollIntoView({behavior:'smooth',block:'center'});
+      document.querySelector('#accountMessage').textContent='An email account is required to play.';
+      return;
+    }
     if (phase === 'finished') { setResumeFlag(false); phase = 'idle'; matchPaused = false; snapshot = null; matchbar.classList.remove('is-live','is-countdown'); }
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       connect();
