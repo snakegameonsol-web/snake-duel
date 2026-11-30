@@ -70,11 +70,11 @@
   }
 
   function cleanPlayerName(value) {
-    return typeof value === 'string' ? value.replace(/[<>\\u0000-\\u001f]/g,'').trim().replace(/\\s+/g,' ').slice(0,20) : '';
+    return typeof value === 'string' ? value.replace(/[<>\u0000-\u001f]/g,'').trim().replace(/\s+/g,' ').slice(0,20) : '';
   }
 
   function isLegacyAutoName(value) {
-    return /^(LimeFox|MintDash|QuickTail|NightOwl|GreenComet|SwiftSnake)-\\d{2}$/.test(value || '');
+    return /^(LimeFox|MintDash|QuickTail|NightOwl|GreenComet|SwiftSnake)-\d{2}$/.test(value || '');
   }
 
   function setPlayerName(value) {
