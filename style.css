@@ -231,6 +231,9 @@
 .account-panel>p.is-error{color:#ff8c86;font-weight:800}
 .account-submit,.account-mode{min-height:44px;font-size:14px;padding:10px 13px}
 .account-mode{font-size:13px}
+.forgot-password{justify-self:center;border:0;padding:5px;color:#d9efb7;text-decoration:underline;text-underline-offset:3px}
+.forgot-password:hover{color:var(--lime)}
+.forgot-password:disabled{opacity:.65;cursor:wait}
 @media(max-width:560px){
   .record-card{padding:18px}
   .record-heading .eyebrow{font-size:10px}
