@@ -4,9 +4,11 @@ services:
     runtime: node
     plan: free
     rootDir: server
-    buildCommand: npm install
+    buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /health
     envVars:
+      - key: NODE_VERSION
+        value: "22.19.0"
       - key: ALLOWED_ORIGINS
-        value: https://snakegameonsol-web.github.io
+        value: https://snakegameonsol-web.github.io,https://snake-duel-match-server.onrender.com

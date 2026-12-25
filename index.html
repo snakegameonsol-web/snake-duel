@@ -1,78 +1,74 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b100e">
-  <meta name="description" content="A fresh arena for head-to-head Snake.">
-  <title>Snake Duel — The arena is yours</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
-  <script src="config.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
-  <script src="supabase-config.js" defer></script>
-  <script src="game.js" defer></script>
-</head>
-<body>
-  <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
-  <div class="app-shell">
-    <header class="topbar">
-      <a class="brand" href="#top" aria-label="Snake Duel home"><span class="brand-mark">S</span><span>SNAKE<span class="brand-light">DUEL</span></span></a>
-      <nav class="main-nav" aria-label="Main navigation"><a class="nav-active" href="#arena">Arena</a><a href="#how-to-play">How to play</a></nav>
-      <div class="top-actions"><span class="connection" id="connectionState"><i></i> CONNECTING</span><button class="avatar" aria-label="Guest profile">G</button></div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <script>
+      if(location.hostname==="snakegameonsol-web.github.io"){
+        location.replace("https://snake-duel-match-server.onrender.com/"+location.search+location.hash);
+      }
+    </script>
+    <title>Snake Duel · Arcade</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <nav>
+        <a href="/" class="brand"
+          ><svg width="36" height="36" viewBox="0 0 32 32">
+            <path
+              fill="#bbfc56"
+              d="M2 3H30V13H20V10H10V13H30V29H2V22H22V19H2Z"
+            />
+            <path fill="#111724" d="M24 6h3v3h-3z" /></svg
+          >SNAKE <i>DUEL</i></a
+        ><button data-a="leaders">Leaderboard</button
+        ><button data-a="history">History</button
+        ><button data-a="wallet">Wallet</button
+        ><button data-a="settings" aria-label="Settings">⚙</button
+        ><button id="account" class="lime" data-a="account">Sign in</button>
+      </nav>
     </header>
-
-    <main id="top">
-      <section class="intro" id="arena">
-        <div class="intro-copy"><p class="eyebrow"><span class="eyebrow-line"></span> LIVE HEAD-TO-HEAD SNAKE</p><h1>One arena.<br><em>Two snakes.</em></h1><p class="lede">Queue for a free live duel. Outgrow your opponent and be the last snake standing.</p></div>
-        <div class="season-card"><span class="season-icon">✳</span><div><span class="eyebrow">MATCH TYPE</span><strong>Free duel</strong><small>No deposits. Just skill.</small></div></div>
-      </section>
-
-      <section class="arena-layout" aria-label="Snake Duel arena">
-        <div class="game-column">
-          <div class="player-status-bar"><div class="player-strip"><div class="player-avatar" id="selfAvatar">G</div><div><span class="player-caption" id="selfCaption">YOU</span><strong id="selfName">Guest player</strong></div></div><div class="score-box"><span id="selfScoreLabel">YOU</span><strong id="score">00</strong></div><div class="opponent-score"><span id="opponentName">OPPONENT</span><strong id="opponentScore">—</strong></div><div class="key-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>or arrows</span></div><button id="restartButton" class="icon-button" aria-label="Leave match or queue" title="Leave match">↻</button></div>
-          <div class="matchbar"><div class="match-label"><span class="live-dot"></span><span id="modeLabel">FREE DUEL · IDLE</span></div><span class="fullscreen-hint">On desktop, use Full screen to keep the board in view.</span><div class="match-meta"><span id="matchClock">00:00</span><span class="meta-divider"></span><span id="matchPace" aria-label="Player speeds">SPEED 1.0× · 1.0×</span><button id="fullscreenBtn" class="fullscreen-button" type="button" aria-label="Enter full screen" title="Enter full screen"><span id="fullscreenIcon" aria-hidden="true">⛶</span><span id="fullscreenLabel">Full screen</span></button></div></div>
-          <div class="replay-bar hidden" id="replayBar" aria-label="Replay controls"><span id="replayStatus">Match replay · 00:00</span><input id="replaySeek" type="range" min="0" max="0" value="0" aria-label="Replay position"><button id="replayToggle" type="button">Pause</button><button id="replayExit" type="button">Exit replay</button></div>
-          <div class="board-wrap">
-            <canvas id="game" width="600" height="600" aria-label="Live Snake duel board"></canvas>
-            <div class="board-overlay" id="overlay"><div class="overlay-card"><div class="overlay-symbol" id="overlaySymbol">⚔</div><p class="eyebrow" id="overlayEyebrow">FREE MATCHMAKING</p><h2 id="overlayTitle">Find your opponent.</h2><p id="overlayCopy">Join the queue and get matched with another player online.</p><div class="match-result" id="matchResult" hidden aria-live="polite"><div class="result-outcome" id="resultOutcome"></div><div class="result-stats"><div><span>Your score</span><strong id="resultYourScore">00</strong></div><div><span>Opponent</span><strong id="resultOpponentScore">00</strong></div><div><span>Duration</span><strong id="resultDuration">00:00</strong></div></div></div><button class="primary-button" id="startButton">Find a free duel <span>→</span></button></div></div>
+    <main>
+      <div class="bar">
+        <strong
+          ><span class="dot"></span>
+          <span id="online">Connecting…</span></strong
+        ><span>TEST CREDITS ONLY</span>
+      </div>
+      <div class="layout">
+        <section class="arena">
+          <div class="scores">
+            <div id="blue"></div>
+            <b>VS</b>
+            <div id="red"></div>
           </div>
-          <div class="touch-controls" aria-label="Touch controls"><button data-dir="up">↑</button><div><button data-dir="left">←</button><button data-dir="down">↓</button><button data-dir="right">→</button></div></div>
-        </div>
-
-        <aside class="side-column">
-          <article class="duel-card">
-            <div class="card-heading"><div><p class="eyebrow">CHOOSE YOUR ROUND</p><h2>Find a duel</h2></div><span class="round-icon">⚔</span></div>
-            <p class="card-copy">Join the live queue. When another player is ready, your duel starts together.</p>
-            <div class="match-option selected"><span class="option-icon free-icon">∞</span><span class="option-info"><strong>Free duel</strong><small>Play for the win</small></span><span class="option-tag">FREE</span></div>
-            <div class="match-option disabled" aria-disabled="true"><span class="option-icon coin-icon">◈</span><span class="option-info"><strong>Cash duel</strong><small>Not active in this version</small></span><span class="option-tag soon-tag">LATER</span></div>
-            <button class="find-button" id="findButton" type="button">Find opponent <span>↗</span></button>
-            <p class="queue-note" id="queueNote" aria-live="polite"><span class="queue-icon">◷</span> Connect to the game server to join.</p>
-          </article>
-
-          <article class="rules-card" id="how-to-play"><div class="rules-head"><p class="eyebrow">THE RULES</p><span>01 — 03</span></div><h3>Simple to learn.<br><em>Hard to outlast.</em></h3><ul><li><span>01</span><p>Collect the shared fruit to grow.</p></li><li><span>02</span><p>Grow to speed up; your pace rises with your snake.</p></li><li><span>03</span><p>Walls and either snake's body mean out. Last one wins.</p></li></ul></article>
-          <article class="record-card" aria-labelledby="recordHeading"><div class="record-heading"><div><p class="eyebrow">PLAYER PROFILE</p><h3 id="recordHeading">Not signed in</h3></div><span class="record-local-tag" id="recordStorageLabel">ACCOUNT REQUIRED</span></div><div class="account-panel"><p id="accountStatus" role="status">Sign in with your email to join a match.</p><button id="accountToggle" class="account-toggle" type="button">Sign in or create an account</button></div><div class="record-stats"><div><strong id="recordPlayed">0</strong><span>Matches</span></div><div><strong id="recordWins">0</strong><span>Wins</span></div><div><strong id="recordWinRate">0%</strong><span>Win rate</span></div></div><div class="history-heading"><strong>Recent matches</strong><span>LAST 6</span></div><ul class="match-history" id="matchHistoryList"><li class="history-empty">Your completed free matches will appear here.</li></ul></article>
-          <div class="safety-note"><span>✳</span><p>Free matches only. No deposits or cash prizes.</p></div>
-        </aside>
-      </section>
+          <div class="board">
+            <canvas width="750" height="750" aria-label="Snake arena"></canvas
+            ><strong id="overlay" hidden></strong>
+          </div>
+          <div class="keys">
+            Move &nbsp; <kbd>W A S D</kbd> &nbsp; or &nbsp;
+            <kbd>← ↑ ↓ →</kbd> &nbsp; / &nbsp; Swipe on mobile
+          </div>
+        </section>
+        <section id="panel"></section>
+      </div>
+      <footer>
+        <button data-a="support">Support</button
+        ><button data-a="rules">Game rules</button
+        ><button data-a="terms">Terms</button
+        ><button data-a="privacy">Privacy</button
+        ><button data-a="responsible">Responsible play</button>
+      </footer>
     </main>
-    <dialog class="auth-dialog" id="authDialog" aria-labelledby="authDialogTitle">
-      <div class="auth-dialog-head"><div><p class="eyebrow">EMAIL ACCOUNT REQUIRED</p><h2 id="authDialogTitle">Sign in to play</h2></div><button class="auth-dialog-close" id="authDialogClose" type="button" aria-label="Close sign-in window">×</button></div>
-      <p class="auth-dialog-copy" id="authDialogCopy">Sign in to your account, or create a new one to find an opponent.</p>
-      <form id="accountForm" class="account-form">
-        <label for="accountEmail">Email address</label><input id="accountEmail" type="email" autocomplete="email" required>
-        <label for="accountPassword">Password</label><input id="accountPassword" type="password" minlength="8" autocomplete="current-password" required>
-        <p id="accountMessage" role="alert" aria-live="assertive"></p>
-        <button id="authSubmit" class="account-submit" type="submit">Sign in</button>
-        <button id="forgotPasswordButton" class="account-mode forgot-password" type="button">Forgot password?</button>
-        <button id="authModeToggle" class="account-mode" type="button">Create an account</button>
-        <button id="signOutButton" class="account-mode" type="button" hidden>Sign out</button>
-      </form>
+    <dialog>
+      <button data-a="close" class="close" aria-label="Close">×</button>
+      <article></article>
     </dialog>
-    <footer><span>© 2026 SNAKE DUEL</span><span>BUILT FOR THE LAST SNAKE STANDING</span></footer>
-  </div>
-</body>
+    <div id="notice" role="status" hidden></div>
+    <script src="/supabase-config.js"></script>
+    <script src="/auth.js"></script>
+    <script src="/game.js"></script>
+  </body>
 </html>
-

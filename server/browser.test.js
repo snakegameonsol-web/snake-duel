@@ -1,0 +1,128 @@
+const { chromium } = require("playwright"),
+  http = require("node:http"),
+  { spawn } = require("node:child_process"),
+  assert = require("node:assert/strict");
+const mock = http.createServer((req, res) =>
+  res.end(
+    JSON.stringify({
+      id: req.headers.authorization.slice(7),
+      email_confirmed_at: "yes",
+    }),
+  ),
+);
+async function test() {
+  await new Promise((r) => mock.listen(19992, "127.0.0.1", r));
+  const child = spawn(process.execPath, ["server.js"], {
+    env: {
+      ...process.env,
+      PORT: "19991",
+      DB_PATH: ":memory:",
+      ADMIN_ID: "alpha",
+      SUPABASE_URL: "http://127.0.0.1:19992",
+      SUPABASE_PUBLISHABLE_KEY: "mock",
+    },
+    stdio: "inherit",
+  });
+  let b;
+  try {
+    b = await chromium.launch({ channel: "chrome" });
+    const errors = [];
+    async function open(id, width) {
+      const p = await b.newPage({ viewport: { width, height: 850 } });
+      p.setDefaultTimeout(10000);
+      p.on("pageerror", (e) => {
+        console.log(e);
+        errors.push(e);
+      });
+      if (id)
+        await p.route("**/auth.js", (r) =>
+          r.fulfill({
+            contentType: "text/javascript",
+            body:
+              "window.supabase={createClient:()=>({auth:{onAuthStateChange:fn=>fn('INITIAL_SESSION',{access_token:'" +
+              id +
+              "'})}})}",
+          }),
+        );
+      await p.goto("http://127.0.0.1:19991/");
+      await p.waitForFunction(() =>
+        document.querySelector("#online").textContent.includes("online"),
+      );
+      if (id)
+        await p.waitForFunction(() =>
+          document.querySelector("#account").textContent.includes("Player"),
+        );
+      assert(await p.evaluate(() => document.body.scrollWidth <= innerWidth));
+      return p;
+    }
+    const click = (p, a) => p.click('[data-a="' + a + '"]');
+    const g = await open("", 390);
+    await click(g, "solo");
+    await click(g, "play");
+    await g.waitForSelector("[data-a=leave]");
+    await g.waitForSelector("[data-a=solo]");
+    console.log("Guest solo passed");
+    const a = await open("alpha", 1280),
+      c = await open("beta", 375);
+    for (const p of [a, c]) {
+      await click(p, "wallet");
+      await p.fill("#amount", "50");
+      await click(p, "Deposit");
+      await p.getByText(/USD 50.00 ·/).waitFor();
+      await click(p, "close");
+      await click(p, "cash");
+      await p.fill("#amount", p === a ? "20" : "6");
+      await click(p, "search");
+    }
+    await click(a, "reject");
+    await click(c, "cancel");
+    await click(c, "cash");
+    await click(c, "search");
+    await click(a, "accept");
+    await click(c, "accept");
+    await a.waitForSelector("[data-a=leave]");
+    c.on("dialog", (d) => d.accept());
+    await click(c, "leave");
+    await a.getByText("Victory", { exact: true }).waitFor();
+    await click(a, "home");
+    await click(a, "wallet");
+    await a.getByText(/USD 55.28 ·/).waitFor();
+    await click(a, "close");
+    console.log("Unequal entry, rejection, rematch, forfeit and payout passed");
+    await click(a, "cash");
+    await click(a, "search");
+    await click(c, "home");
+    await click(c, "cash");
+    await click(c, "search");
+    await click(a, "accept");
+    await click(c, "accept");
+    await a.getByText("Draw", { exact: true }).waitFor();
+    await click(a, "home");
+    await click(a, "account");
+    await click(a, "admin");
+    await a.getByText("USD 12.72", { exact: true }).waitFor();
+    await click(a, "close");
+    console.log("Simultaneous crash and site revenue passed");
+    await click(a, "free");
+    await click(c, "home");
+    await click(c, "free");
+    await a.waitForSelector("[data-a=leave]");
+    await a.reload();
+    await a.waitForSelector("[data-a=leave]");
+    await a.getByText("Game over").waitFor();
+    await click(a, "home");
+    await click(a, "history");
+    await a.locator('[data-a^="replay:"]').first().click();
+    await a.waitForSelector("#seek");
+    assert.deepEqual(errors, []);
+    console.log("Free, reconnect, history, replay passed");
+  } finally {
+    child.kill();
+    mock.close();
+    await b?.close();
+  }
+}
+test().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

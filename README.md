@@ -1,59 +1,40 @@
 # Snake Duel
 
-A free, real-time, head-to-head Snake prototype. Players must create or sign in to a Supabase email account before matchmaking. It has no deposits, cash prizes, or blockchain.
+English-language test arcade. The web app, authoritative game engine and WebSocket endpoint run in a single Node process. Supabase Auth handles email. On Render, a server-only Supabase Postgres row stores a compressed snapshot of the SQLite working set. Local development uses a SQLite file. These contain the new profiles, games, replay frames, support inbox, simulated balances and site revenue. No payment provider, real deposit, cash withdrawal or redeemable prize is connected.
 
-## What's included
+## Run locally
 
-- Responsive browser game and matchmaking lobby.
-- Signed-in players join one free queue; different accounts are paired.
-- Synchronized three-second start and server-authoritative movement, food, collisions, scores, and winner.
-- WebSocket heartbeat, queue cancellation, a 15-second reconnect grace period, and same-tick draw handling.
-- Replay controls for the six most recent matches, with compact server-recorded snapshots for signed-in accounts. Local records from an earlier guest-play version may still remain in a browser.
-- Render blueprint for the match server.
+Use Node 22.19 or a compatible newer version with node:sqlite. In this directory run:
 
-## Match rules in this prototype
+    npm ci --prefix server
+    npm start --prefix server
 
-- Both snakes share one 25 by 25 board and one fruit.
-- Each snake speeds up independently as it grows: every two fruit reduce its move interval by 10 ms, from 160 ms to a 75 ms minimum.
-- A wall, your own body, or the opponent's body is fatal.
-- If both snakes crash on the same tick, the match is a draw.
-- If a player disconnects, the match pauses for 15 seconds; if they do not return, the other player wins by forfeit.
-- Only players with a valid Supabase email sign-in can join the queue. The match server verifies each access token before matchmaking, so the browser alone cannot bypass the account requirement.
+Open http://localhost:10000/ in a browser. The single-player mode works without signing in. Opening index.html directly does not start a server. Use two distinct verified accounts in separate browser profiles to play a duel.
 
-## Deploy the match server on Render
+## Authentication and administration
 
-1. Push the repository to GitHub with `server/package.json`, `server/server.js`, and `render.yaml` included.
-2. In Render, create a new Blueprint and connect this repository. Review the service named `snake-duel-match-server` and deploy it.
-3. Copy the public service host Render assigns, for example `snake-duel-match-server.onrender.com`.
-4. In `config.js`, set `window.SNAKE_DUEL_SERVER_URL` to the secure WebSocket address, for example `wss://snake-duel-match-server.onrender.com/ws`.
-5. Commit and push the updated `config.js`; GitHub Pages will update the browser client.
+- The existing public project URL and publishable key in supabase-config.js are defaults. To switch projects, supply SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY together. These settings are public in the browser. Never put a secret or service-role key there.
+- Enable email sign-ups and Confirm email in Supabase Auth. Set Site URL to the deployed HTTPS origin and allow the exact root redirect URL with trailing slash. Add http://localhost:10000/ for local testing. Configure outgoing email and check sign-up, confirmation, sign-in, reset and delivery with a real inbox before inviting players.
+- Set ADMIN_ID to the administrator's Supabase user UUID on the server. Restart and open Profile → Admin panel. Leave unset to disable. The panel displays the latest 100 users and ledger entries, revenue by currency and the latest 50 support messages. Blocking restricts access to account features and future matches. Support is an inbox without outgoing email.
+- Previous Supabase match_history records are untouched. New game data starts in a separate SQLite database. The old SQL scripts and config.js are legacy files and are not needed for this build. There is no automatic import.
 
-The Render service also exposes `/health` for a basic health check. Only the GitHub Pages origin is allowed by default; add other origins to `ALLOWED_ORIGINS` if needed.
+## Deploy the test arcade
 
-## Local development
+The Render free web service runs from server/. Use Node 22.19+, one instance and the existing SUPABASE_SECRET_KEY server environment variable. Never put this key in a client file. Apply supabase/beta.sql once on a new Supabase project. Default app URL is https://snake-duel-match-server.onrender.com/ and GitHub Pages redirects there. Add the exact URL to Supabase Auth redirect settings. Verify public email delivery via custom SMTP before opening registration to external testers.
 
-Start the server from `server/` with Node.js 20 or later: `npm install`, then `npm start`. Set `window.SNAKE_DUEL_SERVER_URL` in `config.js` to `ws://localhost:10000/ws`, and serve the static files from a local web server. The browser client defaults to that address on localhost.
+The free instance sleeps. Allow time for a cold start. The /health endpoint must report supabase. Persistent state is stored as one gzip-compressed JSON snapshot in public.snake_duel_beta with RLS and service-only privileges. This design is for a small test group only. Monitor database size and bandwidth. Each write replaces the whole snapshot with revision checking. A stale writer or storage error stops the instance to avoid overwriting data. Unsettled entries are returned on restart. Live games and queues are not recoverable. Existing match_history and local databases remain separate.
 
-The game is intentionally an early free-play MVP. Before cash matches, add payment-specific abuse controls and review legal and payment requirements for each market.
+## Tests
 
-## Supabase accounts and cloud match history
+    npm test --prefix server
+    npm run browser --prefix server
 
-Email/password accounts are required for matchmaking. Match results are written by the match server; browser clients can read only the signed-in user's rows through Row Level Security. Local records from earlier guest-play versions may remain visible in that browser.
+Browser tests require Chrome and free ports 19991 and 19992. They use a local mock identity service, temporary in-memory balances and two isolated authenticated browser contexts. They do not send email or exercise a payment provider.
 
-1. In the Supabase SQL Editor, run supabase/schema.sql.
-2. In Supabase Project Settings, copy the Project URL and Publishable key into supabase-config.js. The publishable key is public; never put a service-role or secret key in this file.
-3. In Supabase Authentication URL Configuration, set the Site URL and allowed Redirect URL to https://snakegameonsol-web.github.io/.
-4. In the Render service Environment settings, add SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY. Keep the secret key only in Render's private environment settings. Redeploy the match server after saving.
-5. Commit and push supabase-config.js and the project files so GitHub Pages updates. Create an account, confirm the email if prompted, then sign in before joining a match.
+## Test credit rules
 
-The UI uses the Supabase JavaScript client from the official CDN. The SQL grants authenticated users read access only to their own records; it grants result writes to the server role only.
+Use Wallet to simulate a deposit or withdrawal of at least 3.00 in USD, EUR or GBP. Each operation is capped at 1,000,000 units. Entry amounts use positive whole cents. Only identical currencies pair. Both players must accept the smaller entry within 15 seconds. A decline skips that pairing for the current search. Cancel and rejoin to reset. Reservations and settlement use SQLite transactions. The server rounds the 6% combined fee to the nearest cent. A draw credits 100% to the site, including simultaneous deaths and a double disconnect at timeout. Leaving forfeits the duel.
 
-## Enable six-match replays on an existing Supabase project
+## Before considering real money
 
-The existing project already has `public.match_history`, so running `schema.sql` again will not add the replay column. Before deploying the replay-enabled match server:
-
-1. Open the Supabase SQL Editor for the project.
-2. Copy and run `supabase/replay_history_migration.sql`.
-3. Confirm the query succeeds, then deploy the updated repository to Render and GitHub Pages.
-
-The migration adds the replay payload and installs a database trigger that keeps each account at six matches after its next saved result. Older match rows have no recorded movement data, so their Replay buttons remain unavailable; new completed matches include a replay.
+Keep the simulation separate. This code has no live payment switch. The operator still needs a confirmed jurisdiction, a country access policy, review of the rules and disclosures including the draw provision, provider approval for the exact business model, age and identity controls, responsible-play tools, verified payouts and reconciliation, fraud monitoring, support procedures, independent security testing and final legal/privacy documents. The existing English information pages describe only the test arcade.

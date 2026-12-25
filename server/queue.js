@@ -1,0 +1,103 @@
+const store = require("./store");
+module.exports = function (waiting, send, createMatch) {
+  function cancel(c, keep = false) {
+    const pair = c.offer;
+    if (pair) {
+      clearTimeout(pair.timer);
+      for (const p of pair) {
+        p.offer = null;
+        p.skip.add(pair.find((x) => x !== p).ticket);
+      }
+    }
+    if (!keep && waiting.includes(c)) waiting.splice(waiting.indexOf(c), 1);
+    if (pair)
+      for (const p of pair) if (waiting.includes(p)) send(p, { type: "queue" });
+    pump();
+  }
+  function pump() {
+    for (const a of [...waiting]) {
+      if (!waiting.includes(a) || a.offer) continue;
+      const options = waiting.filter(
+        (b) =>
+          a !== b &&
+          !b.offer &&
+          a.mode === b.mode &&
+          a.room === b.room &&
+          !a.skip.has(b.ticket) &&
+          b.accountId !== a.accountId,
+      );
+      const b = options.find((p) => p.n === a.n) || options[0];
+      if (!b) continue;
+      const pair = [a, b];
+      if (!a.n) {
+        start(pair);
+        continue;
+      }
+      pair.n = Math.min(a.n, b.n);
+      pair.key = require("node:crypto").randomUUID();
+      pair.timer = setTimeout(() => cancel(a, true), 15000);
+      for (const p of pair) {
+        p.offer = pair;
+        p.accepted = false;
+        send(p, {
+          type: "offer",
+          key: pair.key,
+          currency: p.mode,
+          amount: pair.n,
+          requested: p.n,
+          other: p === a ? b.n : a.n,
+        });
+      }
+    }
+  }
+  function start(pair) {
+    clearTimeout(pair.timer);
+    for (const p of pair) {
+      p.offer = null;
+      waiting.splice(waiting.indexOf(p), 1);
+    }
+    try {
+      createMatch(...pair, pair.n);
+    } catch (e) {
+      for (const p of pair)
+        send(p, {
+          type: "error",
+          message: "Unable to reserve entries. Check test balances.",
+        });
+    }
+  }
+  return {
+    cancel,
+    join(c, m) {
+      store.check(!waiting.includes(c) && !c.match);
+      c.mode = m.mode;
+      store.check(["Free", "USD", "EUR", "GBP"].includes(c.mode));
+      c.room =
+        typeof m.room === "string" && /^[a-f0-9-]{36}$/.test(m.room)
+          ? m.room
+          : "";
+      c.n = c.mode === "Free" ? 0 : m.amount;
+      if (c.mode !== "Free")
+        store.check(
+          Number.isInteger(c.n) &&
+            c.n > 0 &&
+            c.n <= 100000000 &&
+            store
+              .action(c.accountId, { type: "data" })
+              .balances.some((x) => x.currency === c.mode && x.total >= c.n),
+          "Check your entry and test balance.",
+        );
+      c.ticket = Symbol();
+      c.skip = new Set();
+      waiting.push(c);
+      send(c, { type: "queue" });
+      pump();
+    },
+    reply(c, m) {
+      if (!c.offer || m.key !== c.offer.key) return;
+      if (!m.accept) return cancel(c, true);
+      c.accepted = true;
+      if (c.offer.every((x) => x.accepted)) start(c.offer);
+    },
+  };
+};
