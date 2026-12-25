@@ -14,7 +14,11 @@ const assert = require("node:assert/strict");
   let b;
   try {
     b = await chromium.launch({ channel: "chrome" });
-    const p = await b.newPage();
+    const p = await b.newPage({
+      viewport: { width: 390, height: 760 },
+      hasTouch: true,
+      isMobile: true,
+    });
     p.setDefaultTimeout(5000);
     const origin = "http://127.0.0.1:19995/";
     await p.route("**/auth.js", (r) =>
@@ -25,7 +29,7 @@ window.calls=[];
 window.supabase={createClient:()=>({auth:{
 onAuthStateChange(fn){window.eventFn=fn;fn('INITIAL_SESSION',null)},
 signInWithPassword(){return {error:{code:'invalid_credentials'}}},
-signUp(){return {data:{}}},
+signUp(){return {data:{user:{identities:[]}}}},
 resend(o){calls.push(o);return {}},
 resetPasswordForEmail(email,o){calls.push(o);return {}},
 updateUser(){calls.push('updated');return {}}
@@ -35,13 +39,22 @@ updateUser(){calls.push('updated');return {}}
     await p.goto(origin);
     await p.click("#account");
     await p.fill("#email", "test@example.invalid");
+    assert.equal(await p.locator("[value=resend]").count(), 0);
+    await p.click("[data-view=signup]");
+    assert.equal(await p.locator("[data-view=forgot]").count(), 0);
     await p.click("[value=resend]");
+    await p.click("[data-view=signin]");
+    await p.click("[data-view=forgot]");
     await p.click("[value=forgot]");
+    await p.click("[data-view=signin]");
     await p.fill("#password", "test1234");
     await p.click("[value=signin]");
     assert.match(await p.innerText("#authStatus"), /incorrect/);
+    await p.click("[data-view=signup]");
+    await p.fill("#password", "test1234");
+    await p.fill("#confirm", "test1234");
     await p.click("[value=signup]");
-    assert.match(await p.innerText("#authStatus"), /Signing up again/);
+    assert.match(await p.innerText("#authStatus"), /already registered/);
     await p.evaluate(() => eventFn("PASSWORD_RECOVERY", null));
     await p.fill("#password", "newtest123");
     await p.fill("#confirm", "different");
@@ -60,7 +73,33 @@ updateUser(){calls.push('updated');return {}}
     ]);
     await p.goto(origin + "?error_code=otp_expired");
     assert.match(await p.innerText("#authStatus"), /expired/);
-    console.log("Auth form tests passed");
+    await p.click("[data-a=close]");
+    const turns = [];
+    p.on("websocket", (w) =>
+      w.on("framesent", ({ payload }) => {
+        const m = JSON.parse(payload);
+        if (m.type === "turn") turns.push(m.direction);
+      }),
+    );
+    await p.goto(origin);
+    await p.waitForFunction(() =>
+      document.querySelector("#online").textContent.includes("online"),
+    );
+    await p.click("[data-a=solo]");
+    await p.click("[data-a=play]");
+    await p.waitForSelector("#pad");
+    await p.waitForSelector("#overlay", { state: "hidden" });
+    for (const dir of ["up", "left", "down", "right"]) {
+      const key = p.locator('[data-direction="' + dir + '"]');
+      const rect = await key.boundingBox();
+      assert(rect.y + rect.height <= 760);
+      await key.tap();
+      await p.waitForTimeout(210);
+    }
+    assert.deepEqual(turns, ["up", "left", "down", "right"]);
+    console.log(
+      "Mobile auth, duplicate signup, recovery and four direction taps passed",
+    );
   } finally {
     await b?.close();
     child.kill();

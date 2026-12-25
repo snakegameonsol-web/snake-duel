@@ -160,6 +160,7 @@ function home() {
   clearInterval(timer);
   busy = "";
   document.body.classList.remove("playing");
+  $("#pad").hidden = true;
   overlay();
   preview();
   const choice = (a, c, icon, t, p) =>
@@ -272,6 +273,7 @@ function receive(m) {
       seat = m.playerIndex;
       lastScore = 0;
       document.body.classList.add("playing");
+      $("#pad").hidden = false;
       panel.innerHTML = `<small>${esc(mode)} / LIVE</small><h2 style="color:${seat ? "#ff667c" : "#59b2ff"}">You are ${seat ? "Red" : "Blue"}</h2><p>${m.players.map((p) => esc(p.name)).join(" vs ")}</p>${btn("leave", m.players.length === 1 ? "End run" : "Forfeit duel")}`;
       overlay(
         m.paused
@@ -303,6 +305,7 @@ function receive(m) {
       scores(m.state);
       beep(160);
       busy = "result";
+      $("#pad").hidden = true;
       const single = m.state.snakes.length === 1;
       overlay(
         single
@@ -413,7 +416,7 @@ function authMessage(error) {
     invalid_credentials:
       "Email or password is incorrect. If you already registered, use Forgot password? to reset your password.",
     email_not_confirmed:
-      "Verify your email before signing in. Use Resend Verification Email below.",
+      "Verify your email before signing in. Open Sign up to request a new verification email.",
     over_email_send_rate_limit:
       "Email limit reached. Wait before requesting another email.",
     over_request_rate_limit: "Too many requests. Please try again later.",
@@ -422,8 +425,7 @@ function authMessage(error) {
     same_password: "Choose a password different from your current password.",
     otp_expired:
       "This link has expired or was already used. Request a new link.",
-    user_already_exists:
-      "Try signing in or use Forgot password? for an existing account.",
+    user_already_exists: "This email is already registered. Please sign in.",
   };
   return (
     messages[error.code] ||
@@ -432,36 +434,81 @@ function authMessage(error) {
       : error.message || "Unable to contact the account service. Try again.")
   );
 }
-function login(reset = false, message = "") {
+function login(mode = "signin", message = "", address = "") {
+  const reset = mode === "reset",
+    signup = mode === "signup",
+    forgot = mode === "forgot";
+  const headings = {
+    signin: "Sign in",
+    signup: "Create account",
+    forgot: "Reset password",
+    reset: "Set a new password",
+  };
+  const labels = {
+    signin: "Sign in",
+    signup: "Sign up",
+    forgot: "Send reset link",
+    reset: "Save password",
+  };
+  const emailField =
+    '<label>Email address<input id="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="you@example.com" required></label>';
+  const passwordField = `<label>${reset ? "New password" : "Password"}<input id="password" type="password" autocomplete="${signup || reset ? "new-password" : "current-password"}" ${signup || reset ? 'minlength="8" placeholder="At least 8 characters"' : 'placeholder="Enter your password"'} required></label>`;
+  const confirmField =
+    '<label>Confirm password<input id="confirm" type="password" autocomplete="new-password" required></label>';
+  const links = {
+    signin:
+      'New to Snake Duel? <button type="button" data-view="signup">Sign up</button>',
+    signup:
+      'Already registered? <button type="button" data-view="signin">Sign in</button>',
+    forgot: '<button type="button" data-view="signin">Back to sign in</button>',
+    reset: "",
+  };
   modal(
-    reset ? "Set a new password" : "Player account",
+    headings[mode],
     `<form id="login">
-    ${reset ? "" : '<label>Email<input type="email" id="email" required autocomplete="email"></label>'}
-    <label>${reset ? "New password" : "Password"}<input id="password" type="password" required ${reset ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"'}></label>
-    ${reset ? '<label>Confirm new password<input id="confirm" type="password" required autocomplete="new-password"></label>' : ""}
-    <button class="lime" value="${reset ? "reset" : "signin"}">${reset ? "Save password" : "Sign in"}</button>
-    ${reset ? "" : '<button value="signup">Sign up</button><br><button formnovalidate value="forgot">Forgot password?</button><button formnovalidate value="resend">Resend Verification Email</button>'}
-    <p role="status" id="authStatus"></p></form>`,
+    ${reset ? "" : emailField}
+    ${forgot ? "<p>Enter your account email to get a password reset link.</p>" : passwordField}
+    ${reset || signup ? confirmField : ""}
+    ${mode === "signin" ? '<button type="button" class="forgot" data-view="forgot">Forgot password?</button>' : ""}
+    <p role="status" id="authStatus"></p>
+    <button class="lime primary" value="${mode}">${labels[mode]} <span aria-hidden="true">→</span></button>
+    ${signup ? '<button class="resend" formnovalidate value="resend">Resend Verification Email</button>' : ""}
+    ${links[mode] ? '<div class="authLinks">' + links[mode] + "</div>" : ""}
+  </form>`,
   );
   const form = $("#login"),
     status = $("#authStatus");
-  status.textContent =
-    message ||
-    (reset
-      ? "Use at least 8 characters."
-      : "New here? Use at least 8 characters and verify your email. For a reset or verification link, enter only your email.");
+  const title = $("article h2");
+  title.id = "accountHeading";
+  title.insertAdjacentHTML(
+    "beforebegin",
+    '<div class="authBrand"><span aria-hidden="true">◆</span> SNAKE DUEL</div>',
+  );
+  form.setAttribute("aria-labelledby", "accountHeading");
+  if (!reset) $("#email").value = address;
+  status.textContent = message;
+  form
+    .querySelectorAll("[data-view]")
+    .forEach(
+      (button) =>
+        (button.onclick = () =>
+          login(button.dataset.view, "", $("#email").value.trim())),
+    );
+  (address && !forgot ? $("#password") : form.querySelector("input")).focus({
+    preventScroll: true,
+  });
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (form.hasAttribute("aria-busy")) return;
-    const action = e.submitter?.value || (reset ? "reset" : "signin");
+    const action = e.submitter?.value || mode;
     const email = form.querySelector("#email")?.value.trim(),
-      password = $("#password").value;
+      password = $("#password")?.value;
     if (!reset && !$("#email").reportValidity()) return;
     if (!auth) {
       status.textContent = "Account service unavailable. Please reload.";
       return;
     }
-    if (reset && password !== $("#confirm").value) {
+    if ((reset || action === "signup") && password !== $("#confirm").value) {
       status.textContent = "Passwords do not match.";
       return;
     }
@@ -473,6 +520,7 @@ function login(reset = false, message = "") {
     form.setAttribute("aria-busy", "true");
     const buttons = form.querySelectorAll("button");
     buttons.forEach((b) => (b.disabled = true));
+    delete status.dataset.error;
     status.textContent = "Please wait…";
     try {
       let result;
@@ -501,18 +549,22 @@ function login(reset = false, message = "") {
           result = await auth.signInWithPassword({ email, password });
       }
       if (result.error) throw result.error;
+      if (action === "signup" && result.data?.user?.identities?.length === 0)
+        throw { code: "user_already_exists" };
       if (!form.isConnected) return;
       if (action === "signin" || reset) {
         dialog.close();
         notify(reset ? "Password updated." : "Signed in.");
         return;
       }
-      form.querySelector("#password").value = "";
-      status.textContent =
-        action === "forgot"
-          ? "If this account exists, check your inbox and spam for a reset link. Open it on this computer while the game server is running."
-          : "If this email needs verification, check your inbox and spam. Already registered? Sign in or use Forgot password? Signing up again does not change your password.";
+      form
+        .querySelectorAll('input[type="password"]')
+        .forEach((field) => (field.value = ""));
+      status.textContent = forgot
+        ? "If this account exists, check your inbox and spam for a reset link."
+        : "Check your inbox and spam for a verification link. If you already have an account, sign in.";
     } catch (error) {
+      status.dataset.error = "true";
       status.textContent = authMessage(error);
     } finally {
       form.removeAttribute("aria-busy");
@@ -816,7 +868,7 @@ canvas.onpointerup = () => (start = null);
 home();
 if (auth)
   auth.onAuthStateChange((event, session) => {
-    if (event === "PASSWORD_RECOVERY") login(true);
+    if (event === "PASSWORD_RECOVERY") login("reset");
     if (!ws || token !== (session?.access_token || "")) {
       const old = token;
       token = session?.access_token || "";
@@ -833,7 +885,7 @@ else connect();
 if (callbackError) {
   history.replaceState(null, "", location.pathname);
   login(
-    false,
+    "signin",
     authMessage({
       code: callbackError,
       message: "This email link is invalid. Request a new link.",
@@ -857,3 +909,14 @@ function ranking() {
       ),
   );
 }
+
+function steer(event) {
+  const direction = event.target.closest("button")?.dataset.direction;
+  if (direction && busy === "game" && !dialog.open) send("turn", { direction });
+}
+$("#pad").onpointerdown = (e) => {
+  if (e.button === 0) steer(e);
+};
+$("#pad").onclick = (e) => {
+  if (e.detail === 0) steer(e);
+};

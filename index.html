@@ -4,8 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <script>
-      if(location.hostname==="snakegameonsol-web.github.io"){
-        location.replace("https://snake-duel-match-server.onrender.com/"+location.search+location.hash);
+      if (location.hostname === "snakegameonsol-web.github.io") {
+        location.replace(
+          "https://snake-duel-match-server.onrender.com/" +
+            location.search +
+            location.hash,
+        );
       }
     </script>
     <title>Snake Duel · Arcade</title>
@@ -46,6 +50,12 @@
           <div class="board">
             <canvas width="750" height="750" aria-label="Snake arena"></canvas
             ><strong id="overlay" hidden></strong>
+          </div>
+          <div id="pad" role="group" aria-label="Direction controls" hidden>
+            <button data-direction="up" aria-label="Move up">↑</button>
+            <button data-direction="left" aria-label="Move left">←</button>
+            <button data-direction="down" aria-label="Move down">↓</button>
+            <button data-direction="right" aria-label="Move right">→</button>
           </div>
           <div class="keys">
             Move &nbsp; <kbd>W A S D</kbd> &nbsp; or &nbsp;
