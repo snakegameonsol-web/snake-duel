@@ -11,6 +11,7 @@ const tables = [
   "support",
   "events",
   "settings",
+  "community",
 ];
 const unpack = (s) => gunzipSync(Buffer.from(s, "base64")).toString();
 module.exports = function replica(db, url, key) {

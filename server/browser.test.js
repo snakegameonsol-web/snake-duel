@@ -68,6 +68,33 @@ async function test() {
     console.log("Guest solo passed");
     const a = await open("alpha", 1280),
       c = await open("beta", 375);
+    await click(a, "account");
+    const code = await a.innerText(".passport small");
+    await click(a, "close");
+    await click(c, "friends");
+    await c.fill("#lookup input", code);
+    await c.click("#lookup button");
+    await c.locator('[data-a^="request:"]').click();
+    await click(a, "friends");
+    await a.locator('[data-a^="acceptFriend:"]').click();
+    await a.locator('[data-a^="challenge:"]').click();
+    await c.locator('[data-a^="join:"]').click();
+    await a.waitForSelector("[data-a=leave]");
+    await c.waitForSelector("[data-a=leave]");
+    await a.getByText("Game over").waitFor();
+    assert.equal(await a.evaluate(() => data.club.xp), 0);
+    for (const p of [a, c]) await click(p, "home");
+    await click(c, "skins");
+    await c.waitForSelector(".item canvas");
+    assert.equal(await c.locator(".item").count(), 9);
+    await click(c, "close");
+    await c.click("#dock [data-a=leaders]");
+    await c.waitForSelector("#period");
+    await c.selectOption("#period", "Weekly");
+    await click(c, "close");
+    console.log(
+      "Friend request, private challenge, skins and weekly ranking passed",
+    );
     for (const p of [a, c]) {
       await click(p, "wallet");
       await p.fill("#amount", "50");

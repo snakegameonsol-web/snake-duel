@@ -136,6 +136,7 @@ function draw(state, ctx = canvas.getContext("2d")) {
       ctx.arc(x * 30 + 14, y * 30 + 12, 4 * (1 - j / body.length) + 1, 0, 7);
       ctx.fill();
     });
+    pattern(ctx, body, state.skins?.[i], i);
     ctx.shadowColor = color;
     ctx.shadowBlur = 14;
     tile(body[0].x, body[0].y, color, 0, 11);
@@ -225,7 +226,7 @@ function home() {
       `<b style="--c:${c}">${icon}</b><span>${t}<em>${p}</em></span>›`,
       "mode",
     );
-  panel.innerHTML = `<small>01 / PLAY</small><h1>Choose your mode</h1><p>Eat the fruit. Grow your snake. Stay alive.</p>${room ? '<div class="card">Friend invite · Join a private Free Duel ' + btn("clear", "Dismiss") + "</div>" : ""}
+  panel.innerHTML = `<small>01 / PLAY</small><h1>Choose your mode</h1><p>Eat the fruit. Grow your snake. Stay alive.</p>${room ? '<div class="card">Private Free Duel · No XP or ranking ' + btn("clear", "Dismiss") + "</div>" : ""}
 ${choice("solo", "#bbfc56", "⚡", "Single Player", "Practice at your own speed")}
 ${choice("free", "#62b5ff", "⚔", "Free Duel", room ? "Join your friend" : "Play online and earn points")}
 ${choice("cash", "#ffc867", "◎", "Cash Duel", "Test credits only · No real money")}
@@ -361,15 +362,31 @@ function receive(m) {
       )
         renderPlayer(m);
       break;
-    case "data":
-      data = m;
+    case "directory":
+      directoryResult(m);
+      break;
+    case "notice":
+      notify(m.text);
+      break;
+    case "clubUpdate":
+      if (data) updateClub(m.club);
+      break;
+    case "data": {
+      const prior = data?.club;
+      data = { ...m };
+      if (m.club) {
+        data.club = prior;
+        updateClub(m.club);
+      }
       if (dialog.open && $("#topic") && !$("#msg").value)
         $("#myTickets").innerHTML = lines(data.inbox, ticketLine);
-      $("#account").textContent = m.profile.icon + " " + m.profile.name;
+      if (!m.club)
+        $("#account").textContent = m.profile.icon + " " + m.profile.name;
       if (dialog.open && $("#balances")) wallet();
       if (dialog.open && $("#admin")) admin();
       if (dialog.open && $("#ranking")) ranking();
       break;
+    }
     case "rematch_status": {
       const el = $("#again");
       if (el?.dataset.ref === m.ref)
@@ -445,7 +462,17 @@ function receive(m) {
                 ? "Victory"
                 : "Defeat",
       );
-      panel.innerHTML = outcome(m, single);
+      panel.innerHTML =
+        (m.xp != null ? '<div class="xpGain">+' + m.xp + " XP</div>" : "") +
+        outcome(m, single);
+      if (!single && m.winner === seat && !reduced.matches)
+        panel.animate(
+          [
+            { transform: "translateY(12px)", opacity: 0.5 },
+            { transform: "translateY(0)", opacity: 1 },
+          ],
+          { duration: 350 },
+        );
       if (account) send("data");
       break;
     }
@@ -483,6 +510,7 @@ function connect() {
     account = false;
     $("#account").textContent = "Sign in";
     if (dialog.open && !$("#login")) dialog.close();
+    $("#bell").textContent = "🔔";
     $("#online").textContent = "Offline";
     if (["game", "queue", "offer"].includes(busy)) home();
     if (e.code !== 4001)
@@ -509,6 +537,7 @@ function replay(m) {
     $("#seek").value = i;
     const point = (n) => ({ x: n % 25, y: Math.floor(n / 25) });
     scores({
+      skins: f.skins,
       scores: f.s,
       food: f.f === null ? null : point(f.f),
       snakes: f.n.map((x) => ({
@@ -733,7 +762,13 @@ function profile() {
     n = w + count("Loss") + count("Draw");
   modal(
     "Profile",
-    `<p>${w} wins · ${count("Loss")} losses · ${count("Draw")} draws · ${n ? Math.round((w * 100) / n) : 0}% wins<br>Solo best · ${data.stats.find((x) => x.result === "Score")?.best || 0}</p><label>Display name<input id="name" maxlength="18" value="${esc(data.profile.name)}"></label><label>Avatar<select id="icon">${["◆", "⚡", "★", "☘", "♜", "☀"].map((x) => "<option " + (x === data.profile.icon ? "selected" : "") + ">" + x + "</option>").join("")}</select></label>${btn("save", "Save profile", "lime") + btn("logout", "Sign out") + (data.admin ? btn("admin", "Admin panel") : "")}`,
+    playerCard(data.club, data.profile.name, data.club.code) +
+      btn("person:" + data.club.code, "Public profile") +
+      btn("medals", "Achievements") +
+      btn("tasks", "Challenges") +
+      btn("skins", "Skins") +
+      btn("friends", "Friends") +
+      `<p>${w} wins · ${count("Loss")} losses · ${count("Draw")} draws · ${n ? Math.round((w * 100) / n) : 0}% wins<br>Solo best · ${data.stats.find((x) => x.result === "Score")?.best || 0}</p><label>Display name<input id="name" maxlength="18" value="${esc(data.profile.name)}"></label><label>Avatar<select id="icon">${["◆", "⚡", "★", "☘", "♜", "☀"].map((x) => "<option " + (x === data.profile.icon ? "selected" : "") + ">" + x + "</option>").join("")}</select></label>${btn("save", "Save profile", "lime") + btn("logout", "Sign out") + (data.admin ? btn("admin", "Admin panel") : "")}`,
   );
 }
 let adminPage = "Dashboard",
@@ -856,6 +891,10 @@ function admin() {
     ],
 
     Support: [a.tickets.filter((x) => x.category === "Support"), ticket],
+    "Social Reports": [
+      a.tickets.filter((x) => x.category === "Social"),
+      ticket,
+    ],
     Reports: [a.tickets.filter((x) => x.category === "Report"), ticket],
     Disputes: [a.tickets.filter((x) => x.category === "Dispute"), ticket],
     "Security Logs": [
@@ -875,11 +914,19 @@ function admin() {
     "Disputes",
     "Support",
     "Security Logs",
+    "XP & Levels",
+    "Skins",
+    "Achievements",
+    "Challenges",
+    "Rankings",
+    "Announcements",
+    "Social Reports",
     "Settings",
   ];
   const stats = a.summary;
   const metric = (name, n) => `<div>${name}<strong>${n}</strong></div>`;
   const special = {
+    ...clubAdmin(a),
     Dashboard: `<div class="metrics">${metric("Players", stats.players) + metric("Matches", stats.matches) + metric("Open tickets", stats.open) + metric("Suspended", stats.suspended) + metric("Refunds", stats.refunds) + metric("Transactions", stats.transactions)}</div><h3>Test revenue</h3><span>${a.revenue.map((x) => x.currency + " " + money(x.total)).join(" · ") || "0.00"}</span><h3>Server</h3><p>${cfg.maintenance ? "New games paused" : "Accepting games"} · ${cfg.fee}% commission</p>${btn("tab:Live Matches", "View live matches")}`,
     "Live Matches":
       '<p id="liveStats">Connecting…</p><canvas width="750" height="750" id="monitor" hidden></canvas><div id="liveList"></div>',
@@ -963,7 +1010,7 @@ const pages = {
   terms:
     "This is a test arcade. Credits cannot be bought, redeemed or transferred for real money. Do not cheat, automate play or share accounts. Test balances may be reset.",
   privacy:
-    "Supabase handles email and authentication. The online test server saves game data to Supabase, including your player ID, public name, avatar, results, replay data, test transactions and support requests. Administrators can watch active games and review abuse alerts, including shared-network activity. Free Duel rankings display names and scores publicly. Your browser stores your session and sound preference. Contact support for account or deletion requests.",
+    "Supabase handles email and authentication. The online test server saves game data to Supabase, including your player ID, public name, avatar, results, replay data, test transactions and support requests. Public profiles show your display name, player code, level, badges, skin and play statistics. Friends can see your online status. Administrators can watch active games and review abuse alerts, including shared-network activity. Rankings display names and scores publicly. Your browser stores your session and sound preference. Contact support for account or deletion requests.",
   responsible:
     "Play for fun. Take regular breaks, set a time limit and stop if playing feels stressful. Never chase losses. This version uses test credits only.",
 };
@@ -972,6 +1019,7 @@ document.addEventListener("click", async (e) => {
   if (!el) return;
   const [a, id] = el.dataset.a.split(":");
   if (a === "close") return dialog.close();
+  if (a === "home" && ["game", "queue", "offer"].includes(busy)) return;
   if (a === "home") {
     if ($("#again") && $("#again button"))
       send("rematch", { ref: $("#again").dataset.ref, cancel: true });
@@ -983,6 +1031,7 @@ document.addEventListener("click", async (e) => {
     !["cancel", "accept", "reject", "leave"].includes(a)
   )
     return notify("Finish your game or cancel matchmaking first.");
+  if (clubClick(a, id)) return;
   if (pages[a]) return modal(el.textContent, "<p>" + pages[a] + "</p>");
   if (
     [
@@ -1132,7 +1181,6 @@ document.addEventListener("click", async (e) => {
       break;
     case "leaders":
       ranking();
-      send("data");
       break;
     case "settings":
       modal(
@@ -1307,22 +1355,8 @@ if (callbackError) {
 }
 
 function ranking() {
-  modal(
-    "Free Duel rankings",
-    "<p id=ranking>One point per fruit · Top 25</p>" +
-      lines(
-        data.leaders,
-        (x) =>
-          esc(x.icon + " " + x.name) +
-          " · " +
-          x.points +
-          " pts · " +
-          x.wins +
-          " wins",
-      ),
-  );
+  openClub("ranking");
 }
-
 function applyPad() {
   document.body.dataset.pad = localStorage.pad || "center";
 }

@@ -13,10 +13,24 @@ test(
         fs.readFileSync(__dirname + "/../supabase/beta.sql", "utf8") +
         fs.readFileSync(__dirname + "/../supabase/arena.sql", "utf8"),
     );
+    await pg.exec(
+      fs.readFileSync(__dirname + "/../supabase/community.sql", "utf8"),
+    );
     const seed = {
       users: [{ id: "a", name: "A", icon: "X", blocked: 0 }],
       ledger: [],
-      games: [],
+      games: [
+        {
+          id: "a",
+          ref: "old",
+          mode: "Easy",
+          points: 7,
+          result: "Score",
+          at: "2026-01-01 12:00:00",
+          seat: 0,
+          opponent: "Solo",
+        },
+      ],
       replay: [{ ref: "old", data: "[]" }],
       support: [{ id: "a", msg: "hi" }],
       holds: [],
@@ -63,7 +77,11 @@ test(
     }
     store.hold("first", "a", "b", "USD", 600);
     await store.pending();
+    const code = store.club.identify("a");
+    assert.equal(store.club.summary("a").xp, 14);
     const restored = await boot();
+    assert.equal(restored.club.summary("a").xp, 14);
+    assert.equal(restored.club.identify("a"), code);
     for (const id of ["a", "b"]) {
       const data = restored.action(id, { type: "data" });
       assert.equal(data.balances[0].total, 600);

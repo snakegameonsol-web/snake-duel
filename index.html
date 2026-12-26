@@ -30,6 +30,7 @@
         ><button data-a="history">History</button
         ><button data-a="wallet">Wallet</button
         ><button data-a="settings" aria-label="Settings">⚙</button
+        ><button id="bell" data-a="mail" aria-label="Notifications">♢</button
         ><button id="account" class="lime" data-a="account">Sign in</button>
       </nav>
     </header>
@@ -72,6 +73,13 @@
         ><button data-a="responsible">Responsible play</button>
       </footer>
     </main>
+    <div id="dock" aria-label="Player shortcuts">
+      <button data-a="home">Play</button
+      ><button data-a="friends">Friends</button
+      ><button data-a="leaders">Ranking</button
+      ><button data-a="skins">Skins</button
+      ><button data-a="account">Profile</button>
+    </div>
     <dialog>
       <button data-a="close" class="close" aria-label="Close">×</button>
       <article></article>
@@ -79,6 +87,7 @@
     <div id="notice" role="status" hidden></div>
     <script src="/supabase-config.js"></script>
     <script src="/auth.js"></script>
+    <script src="/club.js"></script>
     <script src="/game.js"></script>
   </body>
 </html>

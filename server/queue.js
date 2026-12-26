@@ -88,6 +88,8 @@ module.exports = function (waiting, send, createMatch) {
           (typeof m.room === "string" && /^[a-f0-9-]{36}$/.test(m.room)),
         "Invalid invite.",
       );
+      store.check(!m.room || m.mode === "Free", "Private games are free only.");
+      c.invite = null;
       c.mode = m.mode;
       store.check(["Free", "USD", "EUR", "GBP"].includes(c.mode));
       c.room =

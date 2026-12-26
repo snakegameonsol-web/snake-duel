@@ -61,6 +61,84 @@ const matches = new Map();
 const suspendedPlayers = new Map();
 const expiredSessions = new Map();
 const rematches = new Map();
+const online = (id) =>
+  id &&
+  [...clients].find(
+    (c) => c.accountId === id && c.ready && c.ws.readyState === WebSocket.OPEN,
+  );
+const available = (p) =>
+  p && !p.match && !waiting.includes(p) && !store.user(p.accountId)?.blocked;
+function refresh(p) {
+  if (available(p))
+    send(p, { type: "clubUpdate", club: store.club.summary(p.accountId) });
+}
+function community(c, m) {
+  const id = c.accountId,
+    club = store.club;
+  store.check(available(c));
+  if (m.op === "challenge" || m.op === "join") {
+    const other = online(club.resolve(m.code));
+    store.check(
+      available(other) &&
+        club.friends(id, other.accountId) &&
+        !store.settings().maintenance,
+      "Friend unavailable.",
+    );
+    if (m.op === "challenge") {
+      c.invite = { to: other, until: Date.now() + 45000 };
+      club.notify(
+        other.accountId,
+        c.name + " invited you to a private Free Duel (45s).",
+        club.identify(id),
+      );
+      refresh(other);
+      return send(c, {
+        type: "notice",
+        text: "Invite sent. Stay available for 45 seconds.",
+      });
+    }
+    store.check(
+      other.invite?.to === c && other.invite.until > Date.now(),
+      "This invitation has expired.",
+    );
+    const room = randomUUID();
+    for (const p of [other, c]) {
+      cancelRematch(p.rematch);
+      p.mode = "Free";
+      p.room = room;
+    }
+    return createMatch(other, c, 0);
+  }
+  const result = club.act(id, m, (uid) => {
+    const p = online(uid);
+    return !p
+      ? "Offline"
+      : p.match
+        ? "In game"
+        : p.invite?.to === c && p.invite.until > Date.now()
+          ? "Invited"
+          : waiting.includes(p)
+            ? "Searching"
+            : "Online";
+  });
+  if (result.type) return send(c, result);
+  if (result.changed) refresh(online(result.changed));
+  if (["announce", "adjust", "toggle", "mission"].includes(m.op)) {
+    for (const p of clients) if (p.accountId && p !== c) refresh(p);
+    send(c, store.action(id, { type: "data" }));
+  } else refresh(c);
+  send(c, {
+    type: "notice",
+    text:
+      {
+        message: "Message sent.",
+        request: "Friend request sent.",
+        report: "Report submitted.",
+        announce: "Announcement published.",
+      }[m.op] || "Saved.",
+  });
+}
+
 function rematch(c, m) {
   const r = rematches.get(m.ref);
   store.check(
@@ -89,6 +167,7 @@ function rematch(c, m) {
             !store.user(p.accountId).blocked,
         );
         p.mode = r.mode;
+        p.room = r.room;
       }
       createMatch(...r.players, r.amount);
     } catch {
@@ -120,6 +199,7 @@ const server = http.createServer((request, response) => {
   request.url = request.url.split("?")[0];
   const files = {
     "/": "index.html",
+    "/club.js": "club.js",
     "/game.js": "game.js",
     "/style.css": "style.css",
     "/supabase-config.js": "supabase-config.js",
@@ -160,7 +240,7 @@ const server = http.createServer((request, response) => {
     response.end(
       JSON.stringify({
         status: "ok",
-        schema: "arena-v2",
+        schema: "arena-v3",
         storage: store.cloud ? "supabase" : "local",
         service: "snake-duel-match-server",
         queuedPlayers: waiting.length,
@@ -320,6 +400,7 @@ function publicState(match) {
     ? Math.max(0, now - match.startedAt - match.pausedDurationMs)
     : 0;
   return {
+    skins: match.skins,
     snakes: match.snakes.map((snake) => ({
       body: snake.body,
       direction: snake.direction,
@@ -342,6 +423,7 @@ function publicState(match) {
 function recordReplayFrame(match, state) {
   if (!match.replayFrames) match.replayFrames = [];
   const frame = {
+    skins: state.skins,
     t: Math.max(0, Number(state.elapsedMs) || 0),
     s: state.scores.map((score) => Number(score) || 0),
     n: state.snakes.map((snake) => ({
@@ -404,6 +486,10 @@ function createMatch(first, second, amount) {
   match.prize = store.prize(match.amount, match.fee);
   match.solo = !second;
   match.mode = first.mode;
+  match.private = !!second && !!first.room;
+  match.room = match.private ? first.room : "";
+  match.skins = match.accountIds.map((id) => store.club.skin(id));
+  for (const p of players) p.invite = null;
   if (match.solo) {
     match.snakes.pop();
     match.scores.pop();
@@ -666,6 +752,7 @@ function finishMatch(match, winner, options = {}) {
     const r = {
       players: match.players,
       mode: match.mode,
+      room: match.room,
       amount: match.amount,
       fee: match.fee,
       ref: match.id,
@@ -681,6 +768,7 @@ function finishMatch(match, winner, options = {}) {
     if (options.forfeitIndex !== undefined && index !== options.forfeitIndex) {
       send(player, {
         type: "opponent_left",
+        xp: match.xp?.[index],
         ref: match.id,
         again,
         winner,
@@ -690,6 +778,7 @@ function finishMatch(match, winner, options = {}) {
     } else {
       send(player, {
         type: "match_over",
+        xp: match.xp?.[index],
         ref: match.id,
         again,
         winner,
@@ -727,7 +816,7 @@ function pauseMatchForDisconnect(client) {
   const match = client.match;
   if (!match || match.finished || client.playerIndex === null) return;
   const index = client.playerIndex;
-  if (match.solo) return finishMatch(match, null);
+  if (match.solo) return finishMatch(match, null, { reason: "Disconnected" });
   client.connected = false;
   if (!match.paused) {
     match.paused = true;
@@ -997,6 +1086,7 @@ async function handleMessage(client, payload) {
   }
   if (
     ![
+      "club",
       "rematch",
       "live",
       "configure",
@@ -1038,6 +1128,7 @@ async function handleMessage(client, payload) {
   if (
     client.accountId &&
     [
+      "club",
       "rematch",
       "block",
       "configure",
@@ -1058,6 +1149,7 @@ async function handleMessage(client, payload) {
       key = client.accountId;
     const events = (activity.get(key) || []).filter((x) => now - x.at < 10000);
     const limit = {
+      club: 20,
       rematch: 6,
       block: 6,
       configure: 4,
@@ -1123,6 +1215,7 @@ async function handleMessage(client, payload) {
         )
           return;
 
+        if (message.type === "club") return community(client, message);
         if (message.type === "live") {
           const selected = matches.get(message.ref);
           return send(client, {
@@ -1151,6 +1244,12 @@ async function handleMessage(client, payload) {
           return;
         }
         const result = store.action(client.accountId, message);
+        if (["respond", "resolve"].includes(message.type)) {
+          const t = result.admin.tickets.find(
+            (x) => x.ticket === message.ticket,
+          );
+          if (t && t.id !== client.accountId) refresh(online(t.id));
+        }
         if (message.type === "configure") {
           queue.clear();
           for (const r of rematches.values()) cancelRematch(r);

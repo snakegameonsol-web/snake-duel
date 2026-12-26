@@ -34,6 +34,9 @@ for (const [table, columns] of Object.entries({
       db.exec("alter table " + table + " add column " + col);
 db.exec(`create table if not exists events(id text,event text,detail text,at text default current_timestamp);
 create table if not exists settings(fee integer,minimum integer,entry integer,maximum integer,maintenance integer);`);
+db.exec(
+  "create table if not exists community(owner text not null,slot text not null,body text not null,primary key(owner,slot));",
+);
 function atomic(fn) {
   db.exec("begin immediate");
   try {
@@ -49,8 +52,18 @@ function check(ok, msg = "Invalid request.") {
 }
 const admin = (id) => !!id && id === process.env.ADMIN_ID;
 const user = (id) => all("select * from users where id=?", id)[0];
+const club = require("./community")({
+  all,
+  run,
+  user,
+  admin,
+  check,
+  atomic,
+  log,
+});
 function register(id, name) {
   run("insert or ignore into users(id,name) values(?,?)", id, name);
+  club.identify(id);
   return user(id);
 }
 function post(id, c, n, kind, ref = "") {
@@ -142,6 +155,7 @@ async function initialize(url) {
     replica = require("./replica")(db, url, process.env.SUPABASE_SECRET_KEY);
     await replica.load();
   }
+  atomic(() => club.bootstrap());
   refund();
   await replica?.wait();
 }
@@ -191,6 +205,7 @@ function finish(m, w, cancelled = false) {
         m.reason || null,
       ),
     );
+    if (!cancelled) club.complete(m);
     if (h && !cancelled && w !== null) {
       const n = all(
         "select count(*) n from games g join games o on g.ref=o.ref where g.id=? and o.id=? and g.result='Win' and g.mode<>'Free' and g.at>=datetime('now','-1 hour')",
@@ -215,6 +230,7 @@ function data(id) {
   return {
     type: "data",
     profile,
+    club: club.summary(id),
     settings: settings(),
     balances: all(
       "select currency,sum(amount) total from ledger where id=? group by currency",
@@ -233,7 +249,7 @@ function data(id) {
       id,
     ),
     leaders: all(
-      "select name,icon,sum(points) points,sum(result='Win') wins from games join users using(id) where mode='Free' and blocked=0 group by id order by points desc,wins desc limit 25",
+      "select name,icon,sum(points) points,sum(result='Win') wins from games join users using(id) where mode='Free' and result in ('Win','Loss','Draw') and blocked=0 and not exists(select 1 from community c where c.owner=games.id and c.slot='game:'||games.ref and json_extract(c.body,'$.private')=1) group by id order by points desc,wins desc limit 25",
     ),
     inbox: all(
       "select rowid ticket,* from support where id=? order by rowid desc limit 50",
@@ -241,6 +257,7 @@ function data(id) {
     ),
     admin: admin(id)
       ? {
+          progression: club.adminRows(),
           logs: all("select * from events order by rowid desc limit 200"),
           reports: all(
             "select currency,sum(case when at>=date('now') then amount else 0 end) today,sum(case when at>=date('now','-6 days') then amount else 0 end) week,sum(case when at>=date('now','start of month') then amount else 0 end) month,sum(amount) total from ledger where id='house' group by currency",
@@ -403,6 +420,10 @@ function action(id, m) {
         ).changes,
         "Ticket already answered.",
       );
+      club.notify(
+        all("select id from support where rowid=?", m.ticket)[0].id,
+        "Team reply · Ticket #" + m.ticket,
+      );
       log(id, "Ticket reply", m.ticket);
       break;
     case "resolve":
@@ -416,6 +437,14 @@ function action(id, m) {
         Number(m.closed),
         m.ticket,
       );
+      {
+        const t = all("select id from support where rowid=?", m.ticket)[0];
+        if (t)
+          club.notify(
+            t.id,
+            "Ticket #" + m.ticket + (m.closed ? " resolved" : " reopened"),
+          );
+      }
       break;
     case "block":
       check(admin(id) && m.id !== id);
@@ -461,6 +490,7 @@ function action(id, m) {
   return data(id);
 }
 module.exports = {
+  club,
   admin,
   log,
   settings,

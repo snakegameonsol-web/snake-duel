@@ -20,7 +20,7 @@ Open http://localhost:10000/ in a browser. The single-player mode works without 
 
 ## Deploy the test arcade
 
-The Render free web service runs from server/. Use Node 22.19+, one instance and the existing SUPABASE_SECRET_KEY server environment variable. Never put this key in a client file. Apply supabase/beta.sql once on a new Supabase project, then supabase/arena.sql. Existing beta projects need only arena.sql. Default app URL is https://snake-duel-match-server.onrender.com/ and GitHub Pages redirects there. Add the exact URL to Supabase Auth redirect settings. Verify public email delivery via custom SMTP before opening registration to external testers.
+The Render free web service runs from server/. Use Node 22.19+, one instance and the existing SUPABASE_SECRET_KEY server environment variable. Never put this key in a client file. Apply supabase/beta.sql once on a new Supabase project, then supabase/arena.sql. Existing beta projects need arena.sql. Then apply supabase/community.sql once before deploying this release. Existing arena-v2 installations only need community.sql. Default app URL is https://snake-duel-match-server.onrender.com/ and GitHub Pages redirects there. Add the exact URL to Supabase Auth redirect settings. Verify public email delivery via custom SMTP before opening registration to external testers.
 
 The free instance sleeps. Allow time for a cold start. The /health endpoint must report supabase. First startup imports and verifies the old snapshot. The previous payload remains in public.snake_duel_beta. Do not roll back to the legacy server after migration. The first commit each UTC day saves a seven-day rolling backup in duel.backups. This is in the same database, so it does not protect against project loss. This design is for a small test group only. Monitor database size and bandwidth. Each batch commits changed rows through the service-only duel_sync function with revision checking. A stale writer or storage error stops the instance to avoid overwriting data. Unsettled entries are returned on restart. Live games and queues are not recoverable. Existing match_history and local databases remain separate.
 
@@ -28,7 +28,7 @@ The free instance sleeps. Allow time for a cold start. The /health endpoint must
 
     cd server
     # For the PostgreSQL migration test, install @electric-sql/pglite locally and set PG_TEST=1.
-    node --test store.test.js replica.test.js
+    node --test store.test.js replica.test.js community.test.js
     node load.test.js
     node auth.test.js
     cd ..
@@ -47,3 +47,7 @@ Keep the simulation separate. This code has no live payment switch. The operator
 ## Test scope
 
 The loopback load test uses ports 19987 and 19988, mock identity and in-memory storage. It checks 100 connections and 50 simultaneous free matches. It excludes hosted network latency, cloud snapshots and real email. Use a separate test database for any hosted load trial. The test wallet accepts unique request IDs and rejects conflicting replays. The per-account rate limit resets on process restart. Review independent session revocation, storage scalability, anti-automation and financial controls before moving beyond a small test group.
+
+## Progression and friends
+
+The first startup awards base XP from completed history once. Old Free games lack a private flag and count toward profile progress only, outside the competitive boards. No retroactive challenge rewards. New private matches are free and excluded from competitive progression. A player who abandons a run receives no XP. Daily periods start at 00:00 UTC and weeks start Monday. Level L requires 25 × (L − 1) × (L + 2) total XP. Manual adjustments affect unlocks but do not rewrite earned competitive XP. Up to 80 in-app notifications are retained per player. Direct invitations last 45 seconds. No free-text player messaging.
