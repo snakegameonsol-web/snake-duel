@@ -784,6 +784,25 @@ async function processHello(client, message, requestId) {
   } else if (message.resumeMatch) send(client, { type: "resume_unavailable" });
 }
 
+async function lookupEmail(id) {
+  const key = process.env.SUPABASE_SECRET_KEY;
+  if (!key) return null;
+  const headers = { apikey: key };
+  if (!key.startsWith("sb_secret_")) headers.authorization = "Bearer " + key;
+  try {
+    const response = await fetch(
+      SUPABASE_URL + "/auth/v1/admin/users/" + encodeURIComponent(id),
+      { headers, signal: AbortSignal.timeout(5000), redirect: "error" },
+    );
+    if (!response.ok) return null;
+    const record = await response.json();
+    return record.id === id && typeof record.email === "string"
+      ? record.email
+      : null;
+  } catch {
+    return null;
+  }
+}
 async function handleMessage(client, payload) {
   let message;
   try {
@@ -807,6 +826,7 @@ async function handleMessage(client, payload) {
       "data",
       "profile",
       "support",
+      "player",
       "replay",
       "resolve",
       "block",
@@ -827,6 +847,7 @@ async function handleMessage(client, payload) {
       "profile",
       "join_queue",
       "data",
+      "player",
       "replay",
       "solo",
     ].includes(message.type)
@@ -840,6 +861,7 @@ async function handleMessage(client, payload) {
       profile: 5,
       join_queue: 10,
       solo: 10,
+      player: 20,
       replay: 8,
       data: 25,
     }[message.type];
@@ -882,6 +904,13 @@ async function handleMessage(client, payload) {
         )
           return;
 
+        if (message.type === "player") {
+          const detail = store.playerDetails(client.accountId, message);
+          if (message.includeEmail === true)
+            detail.email = await lookupEmail(detail.player.id);
+          if (!store.user(client.accountId)?.blocked) send(client, detail);
+          return;
+        }
         const result = store.action(client.accountId, message);
         if (message.type === "block" && store.user(message.id)?.blocked)
           for (const p of waiting.slice())

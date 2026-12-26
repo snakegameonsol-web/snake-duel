@@ -5,7 +5,10 @@ const { chromium } = require("playwright"),
 const mock = http.createServer((req, res) =>
   res.end(
     JSON.stringify({
-      id: req.headers.authorization.slice(7),
+      id: req.url.endsWith("/admin/users/beta")
+        ? "beta"
+        : req.headers.authorization.slice(7),
+      email: "beta@example.invalid",
       email_confirmed_at: "yes",
     }),
   ),
@@ -18,6 +21,7 @@ async function test() {
       PORT: "19991",
       DB_PATH: ":memory:",
       ADMIN_ID: "alpha",
+      SUPABASE_SECRET_KEY: "sb_secret_mock",
       SUPABASE_URL: "http://127.0.0.1:19992",
       SUPABASE_PUBLISHABLE_KEY: "mock",
     },
@@ -101,6 +105,20 @@ async function test() {
     await click(a, "account");
     await click(a, "admin");
     await a.getByText("USD 12.72", { exact: true }).waitFor();
+    await click(a, "player:beta");
+    await a.getByText("beta@example.invalid").waitFor();
+    assert.match(await a.innerText("#playerRows"), /Loss/);
+    assert.match(await a.innerText("#playerDetails"), /38.00/);
+    await a.click("[data-section=transactions]");
+    await a
+      .locator("#playerRows")
+      .getByText("Deposit", { exact: true })
+      .waitFor();
+    assert.match(await a.innerText("#playerRows"), /50.00/);
+    await click(a, "tab:Players");
+    console.log(
+      "Player detail email, balance, results and transactions passed",
+    );
     await click(a, "close");
     console.log("Simultaneous crash and site revenue passed");
     await click(a, "free");

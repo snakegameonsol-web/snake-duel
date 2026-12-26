@@ -571,3 +571,90 @@ body.playing[data-pad="swipe"] .arena .board {
     box-shadow: 0 0 16px #bbfc5655;
   }
 }
+.person,
+.recordHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.person .personLink {
+  flex: 1;
+  min-width: 160px;
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  color: #e3eeff;
+}
+.personLink span {
+  min-width: 0;
+}
+.personLink em,
+#playerDetails em {
+  display: block;
+  font: normal 13px/1.5 system-ui;
+  color: #afbed3;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+#playerDetails h3 {
+  margin: 14px 0 4px;
+  font-size: 22px;
+}
+.playerEmail {
+  color: #94d6ff;
+  overflow-wrap: anywhere;
+}
+#playerDetails h4 {
+  margin: 18px 0 6px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.metrics div {
+  background: #1c2b43;
+  border-radius: 10px;
+  padding: 10px;
+  color: #b2c3da;
+  font-size: 14px;
+}
+.metrics strong {
+  display: block;
+  color: white;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+#playerDetails .row {
+  gap: 6px;
+}
+#playerDetails button {
+  padding: 10px 6px;
+  margin: 0;
+  min-width: 125px;
+  font-size: 15px;
+}
+.recordHead b {
+  font-size: 15px;
+  color: #bbfc56;
+}
+dialog:has(#playerDetails) {
+  width: min(610px, 95vw);
+}
+@media (max-width: 440px) {
+  dialog:has(#playerDetails) {
+    padding: 14px;
+  }
+  .metrics div {
+    padding: 8px;
+  }
+  .metrics strong {
+    font-size: 15px;
+  }
+}

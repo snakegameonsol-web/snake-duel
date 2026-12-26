@@ -304,6 +304,14 @@ function receive(m) {
       else if (token)
         notify("Email verification or a fresh sign-in is required.");
       break;
+    case "player":
+      if (
+        dialog.open &&
+        data?.admin &&
+        $("#playerDetails")?.dataset.id === m.player.id
+      )
+        renderPlayer(m);
+      break;
     case "data":
       data = m;
       $("#account").textContent = m.profile.icon + " " + m.profile.name;
@@ -672,6 +680,47 @@ function profile() {
 }
 let adminPage = "Players",
   adminQuery = "";
+function renderPlayer(m) {
+  const root = $("#playerDetails"),
+    matches = m.section === "matches",
+    stats = m.stats;
+  const email =
+    m.email === undefined
+      ? root.querySelector(".playerEmail")?.textContent
+      : m.email;
+  const rows = lines(m.records, (x) => {
+    const label = matches
+      ? x.result === "Score"
+        ? "Single Player · " + esc(x.mode)
+        : esc(x.mode) + " vs " + esc(x.opponent)
+      : esc(x.kind);
+    const value = matches
+      ? esc(x.result) + " · " + x.points + " pts"
+      : esc(x.currency) + " " + (x.amount > 0 ? "+" : "") + money(x.amount);
+    return `<div class="recordHead"><strong>${label}</strong><b>${value}</b></div><em>${esc(x.at)} UTC</em>${x.ref ? "<em>Ref · " + esc(x.ref) + "</em>" : ""}`;
+  });
+  root.innerHTML = `<h3>${esc(m.player.icon)} ${esc(m.player.name)}</h3>
+ <div class="playerEmail">${esc(email || "Email unavailable")}</div>
+ <em>${m.player.blocked ? "Suspended" : "Active"} · ${esc(m.player.id)}</em>
+ <h4>Test balances</h4>
+ <div class="metrics">${["USD", "EUR", "GBP"].map((c) => "<div>" + c + "<strong>" + money(m.balances.find((b) => b.currency === c)?.total || 0) + "</strong></div>").join("")}</div>
+ <h4>Duel results</h4>
+ <div class="metrics"><div>Wins<strong>${stats.wins}</strong></div><div>Losses<strong>${stats.losses}</strong></div><div>Draws<strong>${stats.draws}</strong></div></div>
+ <div class="row"><button data-section="matches" class="${matches ? "lime" : ""}">Matches (${stats.total})</button><button data-section="transactions" class="${matches ? "" : "lime"}">Transactions (${m.transactions})</button></div>
+ <div id="playerRows">${rows}</div>
+ ${m.page || m.more ? `<div class="row"><button data-page="${m.page - 1}" ${m.page ? "" : "disabled"}>Previous</button>Page ${m.page + 1}<button data-page="${m.page + 1}" ${m.more ? "" : "disabled"}>Next</button></div>` : ""}`;
+  root.onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    send("player", {
+      id: m.player.id,
+      section: b.dataset.section || m.section,
+      page: Number(b.dataset.page || 0),
+    });
+  };
+  if (m.page || dialog.scrollTop > 100)
+    root.querySelector(".row").scrollIntoView({ block: "nearest" });
+}
 function admin() {
   const a = data.admin;
   if (!a) return;
@@ -680,14 +729,7 @@ function admin() {
     Players: [
       a.users,
       (x) =>
-        esc(x.name) +
-        " · " +
-        (x.blocked ? "Suspended" : "Active") +
-        "<br>" +
-        esc(x.id) +
-        (x.id === data.profile.id
-          ? " (you)"
-          : btn("block:" + x.id, x.blocked ? "Unblock" : "Block")),
+        `<div class="person">${btn("player:" + x.id, `<span>${esc(x.icon)} &nbsp;${esc(x.name)}${x.id === data.profile.id ? " (you)" : ""}<em>${x.blocked ? "Suspended" : "Active"} · ${esc(x.id)}</em></span> ›`, "personLink")}${x.id === data.profile.id ? "" : btn("block:" + x.id, x.blocked ? "Unblock" : "Block")}</div>`,
     ],
     Matches: [
       a.matches,
@@ -967,6 +1009,16 @@ document.addEventListener("click", async (e) => {
     case "admin":
       admin();
       send("data");
+      break;
+    case "player":
+      modal(
+        "Player details",
+        btn("tab:Players", "← Players") +
+          '<div id="playerDetails" data-id="' +
+          esc(id) +
+          '">Loading…</div>',
+      );
+      send("player", { id, section: "matches", page: 0, includeEmail: true });
       break;
     case "tab":
       adminPage = id;

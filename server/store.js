@@ -157,6 +157,47 @@ function data(id) {
       : null,
   };
 }
+function playerDetails(actor, m) {
+  check(
+    admin(actor) && !user(actor)?.blocked && !!user(actor),
+    "Administrator access required.",
+  );
+  check(typeof m.id === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(m.id));
+  const player = user(m.id);
+  check(player, "Player unavailable.");
+  check(
+    ["matches", "transactions"].includes(m.section) &&
+      Number.isSafeInteger(m.page) &&
+      m.page >= 0 &&
+      m.page < 10000000,
+  );
+  const table = m.section === "matches" ? "games" : "ledger";
+  const records = all(
+    "select * from " +
+      table +
+      " where id=? order by rowid desc limit 11 offset ?",
+    m.id,
+    m.page * 10,
+  );
+  return {
+    type: "player",
+    player,
+    section: m.section,
+    page: m.page,
+    more: records.length > 10,
+    records: records.slice(0, 10),
+    balances: all(
+      "select currency,sum(amount) total from ledger where id=? group by currency",
+      m.id,
+    ),
+    stats: all(
+      "select count(*) total, count(case when result='Win' then 1 end) wins,count(case when result='Loss' then 1 end) losses,count(case when result='Draw' then 1 end) draws from games where id=?",
+      m.id,
+    )[0],
+    transactions: all("select count(*) total from ledger where id=?", m.id)[0]
+      .total,
+  };
+}
 function action(id, m) {
   check(user(id) && !user(id).blocked, "Account unavailable.");
   switch (m.type) {
@@ -246,6 +287,7 @@ function action(id, m) {
   return data(id);
 }
 module.exports = {
+  playerDetails,
   initialize,
   pending,
   cloud,
