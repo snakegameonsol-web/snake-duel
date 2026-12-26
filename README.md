@@ -1,6 +1,6 @@
 # Snake Duel
 
-English-language test arcade. The web app, authoritative game engine and WebSocket endpoint run in a single Node process. Supabase Auth handles email. On Render, a server-only Supabase Postgres row stores a compressed snapshot of the SQLite working set. Local development uses a SQLite file. These contain the new profiles, games, replay frames, support inbox, simulated balances and site revenue. No payment provider, real deposit, cash withdrawal or redeemable prize is connected.
+English-language test arcade. The web app, authoritative game engine and WebSocket endpoint run in a single Node process. Supabase Auth handles email. On Render, private PostgreSQL tables store per-row changes from a single SQLite working set. Local development uses a SQLite file. These contain the new profiles, games, replay frames, support inbox, simulated balances and site revenue. No payment provider, real deposit, cash withdrawal or redeemable prize is connected.
 
 ## Run locally
 
@@ -15,18 +15,19 @@ Open http://localhost:10000/ in a browser. The single-player mode works without 
 
 - The existing public project URL and publishable key in supabase-config.js are defaults. To switch projects, supply SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY together. These settings are public in the browser. Never put a secret or service-role key there.
 - Enable email sign-ups and Confirm email in Supabase Auth. Set Site URL to the deployed HTTPS origin and allow the exact root redirect URL with trailing slash. Add http://localhost:10000/ for local testing. Configure outgoing email and check sign-up, confirmation, sign-in, reset and delivery with a real inbox before inviting players.
-- Set ADMIN_ID to the administrator's Supabase user UUID on the server. Restart and open Profile → Admin panel. Leave unset to disable. The panel displays the latest 500 players, 100 individual match results, 100 ledger entries, revenue by currency and 100 tickets prioritizing open issues. Blocking restricts access to account features and future matches. Support is an inbox without outgoing email.
+- Set ADMIN_ID to the administrator's Supabase user UUID on the server. Restart and open Profile → Admin panel. Leave unset to disable. The panel displays the latest 500 players, 100 individual match results, 100 ledger entries, revenue by currency and 100 tickets prioritizing open issues. Blocking restricts access to account features and future matches. Replies appear in the player's Support inbox. Review alerts manually. Shared networks or repeated opponents alone do not prove abuse.
 - Previous Supabase match_history records are untouched. New game data starts in a separate SQLite database. The old SQL scripts and config.js are legacy files and are not needed for this build. There is no automatic import.
 
 ## Deploy the test arcade
 
-The Render free web service runs from server/. Use Node 22.19+, one instance and the existing SUPABASE_SECRET_KEY server environment variable. Never put this key in a client file. Apply supabase/beta.sql once on a new Supabase project. Default app URL is https://snake-duel-match-server.onrender.com/ and GitHub Pages redirects there. Add the exact URL to Supabase Auth redirect settings. Verify public email delivery via custom SMTP before opening registration to external testers.
+The Render free web service runs from server/. Use Node 22.19+, one instance and the existing SUPABASE_SECRET_KEY server environment variable. Never put this key in a client file. Apply supabase/beta.sql once on a new Supabase project, then supabase/arena.sql. Existing beta projects need only arena.sql. Default app URL is https://snake-duel-match-server.onrender.com/ and GitHub Pages redirects there. Add the exact URL to Supabase Auth redirect settings. Verify public email delivery via custom SMTP before opening registration to external testers.
 
-The free instance sleeps. Allow time for a cold start. The /health endpoint must report supabase. Persistent state is stored as one gzip-compressed JSON snapshot in public.snake_duel_beta with RLS and service-only privileges. This design is for a small test group only. Monitor database size and bandwidth. Each write replaces the whole snapshot with revision checking. A stale writer or storage error stops the instance to avoid overwriting data. Unsettled entries are returned on restart. Live games and queues are not recoverable. Existing match_history and local databases remain separate.
+The free instance sleeps. Allow time for a cold start. The /health endpoint must report supabase. First startup imports and verifies the old snapshot. The previous payload remains in public.snake_duel_beta. Do not roll back to the legacy server after migration. The first commit each UTC day saves a seven-day rolling backup in duel.backups. This is in the same database, so it does not protect against project loss. This design is for a small test group only. Monitor database size and bandwidth. Each batch commits changed rows through the service-only duel_sync function with revision checking. A stale writer or storage error stops the instance to avoid overwriting data. Unsettled entries are returned on restart. Live games and queues are not recoverable. Existing match_history and local databases remain separate.
 
 ## Tests
 
     cd server
+    # For the PostgreSQL migration test, install @electric-sql/pglite locally and set PG_TEST=1.
     node --test store.test.js replica.test.js
     node load.test.js
     node auth.test.js
@@ -37,7 +38,7 @@ Browser tests require Chrome and free ports 19991 and 19992. They use a local mo
 
 ## Test credit rules
 
-Use Wallet to simulate a deposit or withdrawal of at least 3.00 in USD, EUR or GBP. Each operation is capped at 1,000,000 units. Entry amounts use positive whole cents. Only identical currencies pair. Both players must accept the smaller entry within 15 seconds. A decline skips that pairing for the current search. Cancel and rejoin to reset. Reservations and settlement use SQLite transactions. The server rounds the 6% combined fee to the nearest cent. A draw credits 100% to the site, including simultaneous deaths and a double disconnect at timeout. Leaving forfeits the duel.
+Use Wallet to simulate a deposit or withdrawal of at least 3.00 in USD, EUR or GBP. Each operation is capped at 1,000,000 units. Entry amounts use positive whole cents. Only identical currencies pair. Both players must accept the smaller entry within 15 seconds. A decline skips that pairing for the current search. Cancel and rejoin to reset. Reservations and settlement use SQLite transactions. The server rounds the 6% combined fee to the nearest cent. A draw credits 100% to the site, including simultaneous deaths. Double disconnects and technical cancellations refund both entries without a fee. The default 6% fee is locked at match start. Settings changes clear pending offers. Leaving forfeits the duel.
 
 ## Before considering real money
 

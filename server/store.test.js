@@ -112,3 +112,63 @@ test("admin-only player details, independent histories and paging", () => {
   assert.equal(games.stats.wins, 0);
   assert.ok(games.records.every((x) => x.id === "b"));
 });
+
+test("Interrupted games return both entries once and never credit the house", () => {
+  for (const id of ["left", "right"]) {
+    register(id, id);
+    deposit(id, "EUR", 900);
+  }
+  const m = {
+    id: "refund",
+    mode: "EUR",
+    accountIds: ["left", "right"],
+    players: [{ name: "A" }, { name: "B" }],
+    scores: [2, 1],
+    reason: "Technical interruption",
+    replayFrames: [],
+  };
+  const before = get("admin").admin.revenue;
+  hold(m.id, ...m.accountIds, m.mode, 600);
+  finish(m, null, true);
+  assert.throws(() => finish(m, null, true));
+  assert.throws(() => hold(m.id, ...m.accountIds, m.mode, 600));
+  for (const id of m.accountIds) {
+    assert.equal(total(id, "EUR"), 900);
+    assert.equal(get(id).history[0].result, "Refund");
+  }
+  assert.deepEqual(get("admin").admin.revenue, before);
+});
+test("Ticket ownership, replies and administrator controls", () => {
+  const config = {
+    type: "configure",
+    minimum: 400,
+    maximum: 5000,
+    entry: 5,
+    fee: 8,
+    maintenance: true,
+  };
+  assert.throws(() => action("a", config));
+  assert.throws(() => action("admin", { ...config, fee: 101 }));
+  assert.throws(() =>
+    action("a", {
+      type: "support",
+      category: "Dispute",
+      ref: "refund",
+      msg: "test",
+    }),
+  );
+  action("left", {
+    type: "support",
+    category: "Dispute",
+    ref: "refund",
+    msg: "test",
+  });
+  const ticket = get("left").inbox[0].ticket;
+  const reply = { type: "respond", ticket, reply: "Reviewed" };
+  assert.throws(() => action("right", reply));
+  action("admin", reply);
+  assert.equal(get("left").inbox[0].reply, "Reviewed");
+  assert.equal(get("right").inbox.length, 0);
+  assert.equal(action("admin", config).settings.maintenance, 1);
+  assert.throws(() => deposit("a", "USD", 300));
+});

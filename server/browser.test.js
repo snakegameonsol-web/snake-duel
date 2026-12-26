@@ -88,6 +88,25 @@ async function test() {
     c.on("dialog", (d) => d.accept());
     await click(c, "leave");
     await a.getByText("Victory", { exact: true }).waitFor();
+    await click(a, "again");
+    await c.getByText(/Accept rematch/).waitFor();
+    await click(c, "again");
+    await a.waitForSelector("[data-a=leave]");
+    await Promise.all([
+      a.context().setOffline(true),
+      c.context().setOffline(true),
+    ]);
+    await Promise.all([
+      a.evaluate(() => ws.close()),
+      c.evaluate(() => ws.close()),
+    ]);
+    await Promise.all([
+      a.context().setOffline(false),
+      c.context().setOffline(false),
+    ]);
+    await a.getByText("Refunded", { exact: true }).waitFor();
+    await c.getByText("Refunded", { exact: true }).waitFor();
+    console.log("Mutual rematch and double disconnect refund passed");
     await click(a, "home");
     await click(a, "wallet");
     await a.getByText(/USD 55.28 ·/).waitFor();
@@ -105,6 +124,7 @@ async function test() {
     await click(a, "account");
     await click(a, "admin");
     await a.getByText("USD 12.72", { exact: true }).waitFor();
+    await click(a, "tab:Players");
     await click(a, "player:beta");
     await a.getByText("beta@example.invalid").waitFor();
     assert.match(await a.innerText("#playerRows"), /Loss/);
@@ -121,7 +141,41 @@ async function test() {
     );
     await click(a, "close");
     console.log("Simultaneous crash and site revenue passed");
+    await click(c, "home");
+    await click(c, "support");
+    await c.selectOption("#topic", "Dispute");
+    await c.fill("#msg", "Review this result");
+    await click(c, "ticket");
+    await click(a, "account");
+    await click(a, "admin");
+    await click(a, "tab:Disputes");
+    await a.locator('[data-a^="respond:"]').first().click();
+    await a.fill("#response", "Reviewed");
+    await a.locator('[data-a^="answer:"]').click();
+    await a.getByText("Reviewed", { exact: true }).waitFor();
+    await click(c, "support");
+    await c.getByText("Reviewed", { exact: true }).waitFor();
+    await click(c, "close");
+    await click(a, "tab:Settings");
+    const maintenance = a.locator('[name="maintenance"]');
+    await maintenance.check();
+    await a.click("#config button");
+    await a.waitForFunction(() => data.settings.maintenance === 1);
+    await click(c, "free");
+    await c.getByText(/Maintenance in progress/).waitFor();
+    await maintenance.uncheck();
+    await a.click("#config button");
+    await a.waitForFunction(() => data.settings.maintenance === 0);
+    await click(a, "tab:Live Matches");
+    await click(c, "solo");
+    await click(c, "play");
+    await a.locator('[data-a^="watch:"]').first().click();
+    await a.waitForSelector("#monitor:visible");
+    await click(c, "leave");
+    await click(a, "close");
+    console.log("Dispute, reply, maintenance and spectator passed");
     await click(a, "free");
+    await click(c, "solo");
     await click(c, "home");
     await click(c, "free");
     await a.waitForSelector("[data-a=leave]");

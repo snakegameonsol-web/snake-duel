@@ -21,6 +21,19 @@ create table if not exists replay(ref text primary key,data text);
 create table if not exists support(id text,msg text,at text default current_timestamp,closed integer default 0);`);
 if (!all("pragma table_info(support)").some((x) => x.name === "closed"))
   db.exec("alter table support add column closed integer default 0");
+for (const [table, columns] of Object.entries({
+  games: ["reason text"],
+  support: ["category text default 'Support'", "ref text", "reply text"],
+}))
+  for (const col of columns)
+    if (
+      !all("pragma table_info(" + table + ")").some(
+        (c) => c.name === col.split(" ")[0],
+      )
+    )
+      db.exec("alter table " + table + " add column " + col);
+db.exec(`create table if not exists events(id text,event text,detail text,at text default current_timestamp);
+create table if not exists settings(fee integer,minimum integer,entry integer,maximum integer,maintenance integer);`);
 function atomic(fn) {
   db.exec("begin immediate");
   try {
@@ -61,18 +74,66 @@ function post(id, c, n, kind, ref = "") {
     ref,
   );
 }
+function log(id, event, detail = "") {
+  run(
+    "insert into events(id,event,detail) values(?,?,?)",
+    id || "Guest",
+    event,
+    String(detail).slice(0, 250),
+  );
+  run(
+    "delete from events where rowid <= (select rowid from events order by rowid desc limit 1 offset 3000)",
+  );
+}
+function settings() {
+  return (
+    all("select * from settings")[0] || {
+      fee: 6,
+      minimum: 300,
+      entry: 1,
+      maximum: 100000000,
+      maintenance: 0,
+    }
+  );
+}
+const prize = (amount, fee) =>
+  2 * amount - Math.round((2 * amount * fee) / 100);
 function hold(ref, a, b, c, n) {
   atomic(() => {
     check(a !== b && Number.isInteger(n) && n > 0 && n <= 100000000);
+    check(
+      !all("select 1 from games where ref=?", ref).length,
+      "Already settled.",
+    );
+    check(
+      !all("select 1 from holds where a in (?,?) or b in (?,?)", a, b, a, b)
+        .length,
+      "Entry already reserved.",
+    );
     for (const id of [a, b]) post(id, c, -n, "Entry", ref);
     run("insert into holds values(?,?,?,?,?)", ref, a, b, c, n);
   });
 }
+function release(h, kind) {
+  for (const id of [h.a, h.b]) post(id, h.c, h.n, kind, h.ref);
+  run("delete from holds where ref=?", h.ref);
+}
 function refund() {
   atomic(() => {
     for (const h of all("select * from holds")) {
-      for (const id of [h.a, h.b]) post(id, h.c, h.n, "Server restart", h.ref);
-      run("delete from holds where ref=?", h.ref);
+      release(h, "Server restart");
+      for (const [i, id] of [h.a, h.b].entries())
+        run(
+          "insert into games(ref,id,mode,opponent,result,points,seat,reason) values(?,?,?,?,?,?,?,?)",
+          h.ref,
+          id,
+          h.c,
+          user(i ? h.a : h.b)?.name || "Opponent",
+          "Refund",
+          0,
+          i,
+          "Server restart",
+        );
     }
   });
 }
@@ -87,11 +148,21 @@ async function initialize(url) {
 function pending() {
   return replica?.wait();
 }
-function finish(m, w) {
+function finish(m, w, cancelled = false) {
   atomic(() => {
     const h = all("select * from holds where ref=?", m.id)[0];
-    if (h) {
-      const fee = w === null ? 2 * h.n : Math.round((h.n * 12) / 100);
+    if (["USD", "EUR", "GBP"].includes(m.mode))
+      check(
+        h &&
+          h.a === m.accountIds[0] &&
+          h.b === m.accountIds[1] &&
+          h.c === m.mode,
+        "Entry unavailable or already settled.",
+      );
+    check(cancelled || w === 0 || w === 1 || w === null);
+    if (h && cancelled) release(h, "Refund");
+    else if (h) {
+      const fee = w === null ? 2 * h.n : 2 * h.n - prize(h.n, m.fee ?? 6);
       if (w !== null) post([h.a, h.b][w], h.c, 2 * h.n - fee, "Prize", m.id);
       post("house", h.c, fee, w === null ? "Draw" : "Commission", m.id);
       run("delete from holds where ref=?", m.id);
@@ -99,16 +170,40 @@ function finish(m, w) {
     if (!m.accountIds[0]) return;
     m.accountIds.forEach((id, i) =>
       run(
-        "insert into games(ref,id,mode,opponent,result,points,seat) values(?,?,?,?,?,?,?)",
+        "insert into games(ref,id,mode,opponent,result,points,seat,reason) values(?,?,?,?,?,?,?,?)",
         m.id,
         id,
         m.mode,
         m.players[1 - i]?.name || "Solo",
-        m.solo ? "Score" : w === null ? "Draw" : w === i ? "Win" : "Loss",
+        cancelled
+          ? h
+            ? "Refund"
+            : "Cancelled"
+          : m.solo
+            ? "Score"
+            : w === null
+              ? "Draw"
+              : w === i
+                ? "Win"
+                : "Loss",
         m.scores[i],
         i,
+        m.reason || null,
       ),
     );
+    if (h && !cancelled && w !== null) {
+      const n = all(
+        "select count(*) n from games g join games o on g.ref=o.ref where g.id=? and o.id=? and g.result='Win' and g.mode<>'Free' and g.at>=datetime('now','-1 hour')",
+        m.accountIds[w],
+        m.accountIds[1 - w],
+      )[0].n;
+      if (n === 5 || n % 10 === 0)
+        log(
+          m.accountIds[w],
+          "Repeated wins against one rival",
+          m.accountIds[1 - w] + " · " + n + " wins in one hour",
+        );
+    }
     run("insert into replay values(?,?)", m.id, JSON.stringify(m.replayFrames));
     run(
       "delete from replay where rowid <= (select rowid from replay order by rowid desc limit 1 offset 500)",
@@ -120,6 +215,7 @@ function data(id) {
   return {
     type: "data",
     profile,
+    settings: settings(),
     balances: all(
       "select currency,sum(amount) total from ledger where id=? group by currency",
       id,
@@ -139,10 +235,18 @@ function data(id) {
     leaders: all(
       "select name,icon,sum(points) points,sum(result='Win') wins from games join users using(id) where mode='Free' and blocked=0 group by id order by points desc,wins desc limit 25",
     ),
+    inbox: all(
+      "select rowid ticket,* from support where id=? order by rowid desc limit 50",
+      id,
+    ),
     admin: admin(id)
       ? {
+          logs: all("select * from events order by rowid desc limit 200"),
+          reports: all(
+            "select currency,sum(case when at>=date('now') then amount else 0 end) today,sum(case when at>=date('now','-6 days') then amount else 0 end) week,sum(case when at>=date('now','start of month') then amount else 0 end) month,sum(amount) total from ledger where id='house' group by currency",
+          ),
           summary: all(
-            "select (select count(*) from users) players,(select count(distinct ref) from games) matches,(select count(*) from support where closed=0) open",
+            "select (select count(*) from ledger) transactions,(select count(*) from users where blocked=1) suspended,(select count(*) from games where result='Refund' and seat=0) refunds,(select count(*) from users) players,(select count(distinct ref) from games) matches,(select count(*) from support where closed=0) open",
           )[0],
           users: all("select * from users order by rowid desc limit 500"),
           matches: all("select * from games order by rowid desc limit 100"),
@@ -203,8 +307,14 @@ function action(id, m) {
   switch (m.type) {
     case "wallet":
       check(
-        Number.isInteger(m.amount) && m.amount >= 300 && m.amount <= 100000000,
-        "Enter at least 3.00.",
+        Number.isInteger(m.amount) &&
+          m.amount >= settings().minimum &&
+          m.amount <= settings().maximum,
+        "Allowed range: " +
+          (settings().minimum / 100).toFixed(2) +
+          " to " +
+          (settings().maximum / 100).toFixed(2) +
+          ".",
       );
       check(["Deposit", "Withdraw"].includes(m.kind));
       check(
@@ -250,6 +360,51 @@ function action(id, m) {
         id,
       );
       break;
+    case "configure": {
+      check(admin(id));
+      const { fee, minimum, entry, maximum, maintenance } = m;
+      check(
+        [fee, minimum, entry, maximum].every(Number.isSafeInteger) &&
+          fee >= 0 &&
+          fee <= 100 &&
+          minimum >= 300 &&
+          entry > 0 &&
+          maximum >= Math.max(minimum, entry) &&
+          maximum <= 100000000 &&
+          typeof maintenance === "boolean",
+        "Check fee and limits.",
+      );
+      atomic(() => {
+        run(
+          "insert into settings(rowid,fee,minimum,entry,maximum,maintenance) values(1,?,?,?,?,?) on conflict(rowid) do update set fee=excluded.fee,minimum=excluded.minimum,entry=excluded.entry,maximum=excluded.maximum,maintenance=excluded.maintenance",
+          fee,
+          minimum,
+          entry,
+          maximum,
+          +maintenance,
+        );
+        log(id, "Updated settings", JSON.stringify(settings()));
+      });
+      break;
+    }
+    case "respond":
+      check(
+        admin(id) &&
+          Number.isSafeInteger(m.ticket) &&
+          typeof m.reply === "string" &&
+          m.reply.trim() &&
+          m.reply.length <= 500,
+      );
+      check(
+        run(
+          "update support set reply=? where rowid=? and reply is null",
+          m.reply.trim(),
+          m.ticket,
+        ).changes,
+        "Ticket already answered.",
+      );
+      log(id, "Ticket reply", m.ticket);
+      break;
     case "resolve":
       check(
         admin(id) &&
@@ -264,11 +419,30 @@ function action(id, m) {
       break;
     case "block":
       check(admin(id) && m.id !== id);
+      check(typeof m.id === "string" && user(m.id));
       run("update users set blocked=1-blocked where id=?", m.id);
+      log(
+        id,
+        user(m.id).blocked ? "Account suspended" : "Account restored",
+        m.id,
+      );
       break;
     case "support":
       check(typeof m.msg === "string" && m.msg.trim() && m.msg.length <= 500);
-      run("insert into support(id,msg) values(?,?)", id, m.msg);
+      check(["Support", "Report", "Dispute"].includes(m.category ?? "Support"));
+      if (m.category === "Dispute")
+        check(
+          typeof m.ref === "string" &&
+            all("select 1 from games where id=? and ref=?", id, m.ref).length,
+          "Choose one of your matches.",
+        );
+      run(
+        "insert into support(id,msg,category,ref) values(?,?,?,?)",
+        id,
+        m.msg.trim(),
+        m.category ?? "Support",
+        m.category === "Dispute" ? m.ref : null,
+      );
       break;
     case "replay": {
       const row = all(
@@ -287,6 +461,10 @@ function action(id, m) {
   return data(id);
 }
 module.exports = {
+  admin,
+  log,
+  settings,
+  prize,
   playerDetails,
   initialize,
   pending,

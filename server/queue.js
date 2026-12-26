@@ -15,6 +15,7 @@ module.exports = function (waiting, send, createMatch) {
     pump();
   }
   function pump() {
+    if (store.settings().maintenance) return;
     for (const a of [...waiting]) {
       if (!waiting.includes(a) || a.offer) continue;
       const options = waiting.filter(
@@ -44,6 +45,8 @@ module.exports = function (waiting, send, createMatch) {
           key: pair.key,
           currency: p.mode,
           amount: pair.n,
+          fee: store.settings().fee,
+          prize: store.prize(pair.n, store.settings().fee),
           requested: p.n,
           other: p === a ? b.n : a.n,
         });
@@ -67,6 +70,16 @@ module.exports = function (waiting, send, createMatch) {
     }
   }
   return {
+    clear() {
+      for (const p of waiting.splice(0)) {
+        clearTimeout(p.offer?.timer);
+        p.offer = null;
+        send(p, {
+          type: "error",
+          message: "Match settings changed. Please check the new terms.",
+        });
+      }
+    },
     cancel,
     join(c, m) {
       store.check(!waiting.includes(c) && !c.match);
@@ -85,8 +98,8 @@ module.exports = function (waiting, send, createMatch) {
       if (c.mode !== "Free")
         store.check(
           Number.isInteger(c.n) &&
-            c.n > 0 &&
-            c.n <= 100000000 &&
+            c.n >= store.settings().entry &&
+            c.n <= store.settings().maximum &&
             store
               .action(c.accountId, { type: "data" })
               .balances.some((x) => x.currency === c.mode && x.total >= c.n),

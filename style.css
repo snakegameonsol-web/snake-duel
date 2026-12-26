@@ -658,3 +658,83 @@ dialog:has(#playerDetails) {
     font-size: 15px;
   }
 }
+
+#telemetry {
+  color: #b6cae8;
+  font-size: 14px;
+  margin: 10px 0;
+  font-variant-numeric: tabular-nums;
+}
+dialog:has(#admin) {
+  width: min(1120px, 96vw);
+  height: 92dvh;
+  max-height: 94dvh;
+  padding: clamp(12px, 3vw, 30px);
+}
+dialog:has(#admin) h2 {
+  margin: 0 0 20px;
+}
+#admin {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 22px;
+  clear: both;
+}
+#admin aside {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+#admin aside button {
+  text-align: left;
+  margin: 0;
+  padding: 10px 14px;
+  white-space: nowrap;
+}
+.workspace {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  background: #0b1424;
+  padding: clamp(12px, 2vw, 24px);
+  border-radius: 16px;
+}
+.workspace h3 {
+  margin: 8px 0 14px;
+}
+.workspace .metrics {
+  gap: 10px;
+}
+.workspace .metrics strong {
+  font-size: clamp(16px, 2vw, 24px);
+}
+#config input[type="checkbox"] {
+  display: inline;
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+  accent-color: #bbfc56;
+}
+#monitor {
+  width: min(100%, 460px);
+  height: auto;
+}
+#monitor[hidden],
+#dispute[hidden] {
+  display: none;
+}
+@media (max-width: 740px) {
+  #admin {
+    display: block;
+  }
+  #admin aside {
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: 12px;
+  }
+  #admin aside button {
+    font-size: 15px;
+  }
+  .workspace .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

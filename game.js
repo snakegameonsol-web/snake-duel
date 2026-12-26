@@ -96,7 +96,7 @@ function paint(state, animate = false) {
   }
   frameId = requestAnimationFrame(frame);
 }
-function draw(state) {
+function draw(state, ctx = canvas.getContext("2d")) {
   ctx.fillStyle = "#080f1e";
   ctx.fillRect(0, 0, 750, 750);
   function tile(x, y, color, pad = 2, r = 7) {
@@ -248,8 +248,44 @@ const balance = () =>
         money(data?.balances.find((x) => x.currency === c)?.total || 0),
     )
     .join(" · ");
-const warning =
-  "A win pays the combined entries minus 6% (rounded to cents). On a draw, including a head-on tie, the site keeps both entries. Neither player receives a refund.";
+const warning = (fee = data?.settings?.fee ?? 6) =>
+  `A win pays both entries minus ${fee}% (rounded to cents). The site keeps both entries on a draw. If both players disconnect or the server interrupts play, both entries are returned in full with no fee.`;
+const clockText = (s) =>
+  [Math.floor(s / 60), s % 60].map((x) => String(x).padStart(2, "0")).join(":");
+const latency = (n) =>
+  n == null
+    ? "Measuring…"
+    : n < 0
+      ? "Offline"
+      : n + " ms · " + (n < 100 ? "Good" : n < 200 ? "Fair" : "Slow");
+function outcome(m, single) {
+  const s = m.state,
+    refund = m.cancelled || m.reason === "both_disconnected";
+  const reason =
+    {
+      both_disconnected: "Both players disconnected",
+      forfeit: "Forfeit",
+      opponent_left: "Opponent left",
+      reconnect_timeout: "Reconnect time expired",
+    }[m.reason] ||
+    m.reason ||
+    "Game ended";
+  let html = `<small>${clockText(s.elapsedSeconds)} · ${s.scores[seat]} fruit</small><h2>Game over</h2><p>${esc(reason)}</p>`;
+  if (s.amount) {
+    const credit = refund ? s.amount : m.winner === seat ? s.prize : 0;
+    const fee = refund
+      ? 0
+      : m.winner == null
+        ? 2 * s.amount
+        : 2 * s.amount - s.prize;
+    html += `<div class="card"><small>${esc(s.currency)} · TEST CREDITS</small><p>Entry per player · ${money(s.amount)}<br>${refund ? "Refund" : m.winner == null ? "Both entries went to the site." : "Your payout"} ${refund || m.winner != null ? money(credit) : ""}<br>Site total · ${money(fee)}</p><strong>Net change · ${money(credit - s.amount)}</strong></div>`;
+  }
+  if (m.again)
+    html += `<div id="again" data-cost="${s.amount ? " · " + esc(s.currency) + " " + money(s.amount) : ""}" data-ref="${esc(m.ref)}">${primary("again", "Rematch" + (s.amount ? " · " + esc(s.currency) + " " + money(s.amount) : ""))}</div>`;
+  return (
+    html + (single ? primary("solo", "Play again") : btn("home", "Choose mode"))
+  );
+}
 function cash() {
   panel.innerHTML =
     "<small>TEST CREDITS ONLY</small><h2>Cash Duel</h2><p>" +
@@ -258,7 +294,7 @@ function cash() {
     currency +
     amount +
     '<div class="card">' +
-    warning +
+    warning() +
     "</div>" +
     primary("search", "Find opponent") +
     back;
@@ -278,12 +314,18 @@ function showOffer(m) {
   offer = m;
   busy = "offer";
   let n = 15;
-  panel.innerHTML = `<small>TEST CREDITS · <span id="seconds">15</span>s</small><h2>Opponent found</h2><p>Requested ${money(m.requested)} · Opponent ${money(m.other)}</p><strong>Each pays ${m.currency} ${money(m.amount)}<br>Winner receives ${money(2 * m.amount - Math.round(m.amount * 0.12))}</strong><div class="card">${warning}</div>${primary("accept", "Accept match") + btn("reject", "Keep searching")}`;
+  panel.innerHTML = `<small>TEST CREDITS · <span id="seconds">15</span>s</small><h2>Opponent found</h2><p>Requested ${money(m.requested)} · Opponent ${money(m.other)}</p><strong>Each pays ${m.currency} ${money(m.amount)}<br>Winner receives ${money(m.prize)}</strong><div class="card">${warning(m.fee)}</div>${primary("accept", "Accept match") + btn("reject", "Keep searching")}`;
   timer = setInterval(() => {
     if ($("#seconds")) $("#seconds").textContent = Math.max(0, --n);
   }, 1000);
 }
 function scores(s, animate = false) {
+  if ($("#telemetry") && s.ping)
+    $("#telemetry").textContent = s.ping
+      .map((p, i) => (i ? "Red " : "Blue ") + latency(p))
+      .join("  /  ");
+  if ($("#clock") && s.ping)
+    $("#clock").textContent = clockText(s.elapsedSeconds);
   s.scores.forEach(
     (n, i) =>
       ($(i ? "#red" : "#blue").textContent =
@@ -304,6 +346,9 @@ function receive(m) {
       else if (token)
         notify("Email verification or a fresh sign-in is required.");
       break;
+    case "live":
+      liveView(m);
+      break;
     case "player":
       if (
         dialog.open &&
@@ -314,11 +359,23 @@ function receive(m) {
       break;
     case "data":
       data = m;
+      if (dialog.open && $("#topic") && !$("#msg").value)
+        $("#myTickets").innerHTML = lines(data.inbox, ticketLine);
       $("#account").textContent = m.profile.icon + " " + m.profile.name;
       if (dialog.open && $("#balances")) wallet();
       if (dialog.open && $("#admin")) admin();
       if (dialog.open && $("#ranking")) ranking();
       break;
+    case "rematch_status": {
+      const el = $("#again");
+      if (el?.dataset.ref === m.ref)
+        el.innerHTML = m.closed
+          ? "Rematch closed"
+          : m.accepted
+            ? "Waiting for rival… " + btn("cancelAgain", "Cancel")
+            : primary("again", "Accept rematch" + (el.dataset.cost || ""));
+      break;
+    }
     case "queue":
       waiting();
       break;
@@ -338,7 +395,7 @@ function receive(m) {
       lastScore = 0;
       document.body.classList.add("playing");
       $("#pad").hidden = false;
-      panel.innerHTML = `<small>${esc(mode)} / LIVE</small><h2 style="color:${seat ? "#ff667c" : "#59b2ff"}">You are ${seat ? "Red" : "Blue"}</h2><p>${m.players.map((p) => esc(p.name)).join(" vs ")}</p>${btn("leave", m.players.length === 1 ? "End run" : "Forfeit duel")}`;
+      panel.innerHTML = `<small>${esc(mode)} / LIVE · <span id="clock">00:00</span></small><div id="telemetry"></div>${m.state.amount ? `<p>Entry · ${money(m.state.amount)} &nbsp; Prize · ${money(m.state.prize)}</p>` : ""}<h2 style="color:${seat ? "#ff667c" : "#59b2ff"}">You are ${seat ? "Red" : "Blue"}</h2><p>${m.players.map((p) => esc(p.name)).join(" vs ")}</p>${btn("leave", m.players.length === 1 ? "End run" : "Forfeit duel")}`;
       overlay(
         m.paused
           ? "Waiting for opponent"
@@ -374,22 +431,17 @@ function receive(m) {
       overlay(
         single
           ? "Score · " + m.state.scores[0]
-          : m.winner === null
-            ? "Draw"
-            : m.winner === seat
-              ? "Victory"
-              : "Defeat",
+          : m.cancelled || m.reason === "both_disconnected"
+            ? m.state.amount
+              ? "Refunded"
+              : "Cancelled"
+            : m.winner === null
+              ? "Draw"
+              : m.winner === seat
+                ? "Victory"
+                : "Defeat",
       );
-      panel.innerHTML =
-        "<h2>Game over</h2><p>" +
-        (!single && m.winner === null && ["USD", "EUR", "GBP"].includes(mode)
-          ? "Both entries went to the site."
-          : "Your score · " + m.state.scores[seat]) +
-        "</p>" +
-        primary(
-          single ? "solo" : "home",
-          single ? "Play again" : "Choose mode",
-        );
+      panel.innerHTML = outcome(m, single);
       if (account) send("data");
       break;
     }
@@ -658,7 +710,9 @@ const entry = (x) =>
 function wallet() {
   modal(
     "Wallet",
-    '<small>SIMULATION ONLY</small><p>No real payments or cash value. Minimum deposit or withdrawal is 3.00 per currency.</p><div id="balances">' +
+    "<small>SIMULATION ONLY</small><p>No real payments or cash value. Minimum deposit or withdrawal is " +
+      money(data.settings.minimum) +
+      ' per currency.</p><div id="balances">' +
       balance() +
       "</div>" +
       currency +
@@ -678,7 +732,7 @@ function profile() {
     `<p>${w} wins · ${count("Loss")} losses · ${count("Draw")} draws · ${n ? Math.round((w * 100) / n) : 0}% wins<br>Solo best · ${data.stats.find((x) => x.result === "Score")?.best || 0}</p><label>Display name<input id="name" maxlength="18" value="${esc(data.profile.name)}"></label><label>Avatar<select id="icon">${["◆", "⚡", "★", "☘", "♜", "☀"].map((x) => "<option " + (x === data.profile.icon ? "selected" : "") + ">" + x + "</option>").join("")}</select></label>${btn("save", "Save profile", "lime") + btn("logout", "Sign out") + (data.admin ? btn("admin", "Admin panel") : "")}`,
   );
 }
-let adminPage = "Players",
+let adminPage = "Dashboard",
   adminQuery = "";
 function renderPlayer(m) {
   const root = $("#playerDetails"),
@@ -721,10 +775,52 @@ function renderPlayer(m) {
   if (m.page || dialog.scrollTop > 100)
     root.querySelector(".row").scrollIntoView({ block: "nearest" });
 }
+let watching = "";
+function liveView(m) {
+  if (!dialog.open || !$("#liveList") || !data?.admin) return;
+  $("#liveStats").textContent =
+    m.online +
+    " online · " +
+    m.queued +
+    " queued · " +
+    m.rows.length +
+    " active";
+  if (!$("#liveList")) return;
+  const list = lines(
+    m.rows,
+    (x) =>
+      btn("watch:" + x.ref, esc(x.names.join(" vs "))) +
+      " " +
+      esc(x.mode) +
+      " · " +
+      x.scores.join(" – ") +
+      " · " +
+      (x.paused ? "paused" : x.phase),
+  );
+  if ($("#liveList").innerHTML !== list) $("#liveList").innerHTML = list;
+  if (watching && m.ref === watching) {
+    $("#monitor").hidden = !m.state;
+    if (m.state) draw(m.state, $("#monitor").getContext("2d"));
+    else watching = "";
+  }
+}
+setInterval(() => {
+  if (ready && dialog.open && $("#liveList") && data?.admin)
+    send("live", { ref: watching });
+}, 1000);
+const ticketLine = (x) =>
+  `<small>#${x.ticket} · ${esc(x.category)} · ${x.closed ? "Resolved" : "Open"}</small><br>${esc(x.at)} UTC · ${esc(x.id)}<p>${esc(x.ref)} ${esc(x.msg)}</p>${x.reply ? "<strong>Team reply</strong><p>" + esc(x.reply) + "</p>" : ""}`;
 function admin() {
-  const a = data.admin;
+  const a = data?.admin;
   if (!a) return;
-  const tabs = ["Players", "Matches", "Transactions", "Support"];
+  const cfg = data.settings;
+  const ticket = (x) =>
+    ticketLine(x) +
+    (!x.reply ? btn("respond:" + x.ticket, "Reply") : "") +
+    btn(
+      (x.closed ? "reopen:" : "resolve:") + x.ticket,
+      x.closed ? "Reopen" : "Resolve",
+    );
   const views = {
     Players: [
       a.users,
@@ -742,7 +838,8 @@ function admin() {
             x.result +
             " · " +
             x.points +
-            " pts",
+            " pts · " +
+            (x.reason || ""),
         ) +
         "<br>" +
         esc(x.id + " vs " + x.opponent) +
@@ -753,28 +850,89 @@ function admin() {
       a.entries,
       (x) => entry(x) + "<br>" + esc(x.id + " " + x.ref),
     ],
-    Support: [
-      a.tickets,
+
+    Support: [a.tickets.filter((x) => x.category === "Support"), ticket],
+    Reports: [a.tickets.filter((x) => x.category === "Report"), ticket],
+    Disputes: [a.tickets.filter((x) => x.category === "Dispute"), ticket],
+    "Security Logs": [
+      a.logs,
       (x) =>
-        esc(x.at + " UTC · " + x.id) +
-        "<br>" +
-        esc(x.msg) +
-        btn(
-          (x.closed ? "reopen:" : "resolve:") + x.ticket,
-          x.closed ? "Reopen" : "Resolve",
-        ),
+        `<strong>${esc(x.event)}</strong><br>${esc(x.at)} UTC · ${esc(x.id)}<br>${esc(x.detail)}`,
     ],
+  };
+  const tabs = [
+    "Dashboard",
+    "Live Matches",
+    "Players",
+    "Matches",
+    "Transactions",
+    "Revenue",
+    "Reports",
+    "Disputes",
+    "Support",
+    "Security Logs",
+    "Settings",
+  ];
+  const stats = a.summary;
+  const metric = (name, n) => `<div>${name}<strong>${n}</strong></div>`;
+  const special = {
+    Dashboard: `<div class="metrics">${metric("Players", stats.players) + metric("Matches", stats.matches) + metric("Open tickets", stats.open) + metric("Suspended", stats.suspended) + metric("Refunds", stats.refunds) + metric("Transactions", stats.transactions)}</div><h3>Test revenue</h3><span>${a.revenue.map((x) => x.currency + " " + money(x.total)).join(" · ") || "0.00"}</span><h3>Server</h3><p>${cfg.maintenance ? "New games paused" : "Accepting games"} · ${cfg.fee}% commission</p>${btn("tab:Live Matches", "View live matches")}`,
+    "Live Matches":
+      '<p id="liveStats">Connecting…</p><canvas width="750" height="750" id="monitor" hidden></canvas><div id="liveList"></div>',
+    Revenue: `<p>Test credits · UTC · Includes commission and draw proceeds</p>${[
+      "USD",
+      "EUR",
+      "GBP",
+    ]
+      .map((c) => {
+        const x = a.reports.find((v) => v.currency === c) || {};
+        return (
+          "<h3>" +
+          c +
+          " · All time " +
+          money(x.total || 0) +
+          "</h3><div class=metrics>" +
+          metric("Today", money(x.today || 0)) +
+          metric("Last 7 days", money(x.week || 0)) +
+          metric("This month", money(x.month || 0)) +
+          "</div>"
+        );
+      })
+      .join("")}`,
+    Settings: `<p>Changes close pending offers. Active games keep their terms.</p><form id="config">${[
+      ["fee", "Commission (%)", 0, 100, 1],
+      ["minimum", "Minimum deposit / withdrawal", 3, 1000000, 100],
+      ["entry", "Minimum entry", 0.01, 1000000, 100],
+      ["maximum", "Maximum per operation", 3, 1000000, 100],
+    ]
+      .map(
+        ([k, label, min, max, d]) =>
+          `<label>${label}<input required type="number" name="${k}" min="${min}" max="${max}" step="${1 / d}" value="${cfg[k] / d}"></label>`,
+      )
+      .join(
+        "",
+      )}<label><input type="checkbox" name="maintenance" ${cfg.maintenance ? "checked" : ""}> Maintenance · Pause new games</label><button class="lime">Save settings</button></form>`,
   };
   modal(
     "Admin panel",
-    `<div id="admin"><small>TEST ARCADE</small>
- <p>${a.summary.players} players · ${a.summary.matches} games · ${a.summary.open} open tickets</p>
- <strong>Test revenue</strong> <span>${a.revenue.map((x) => x.currency + " " + money(x.total)).join(" · ") || "0.00"}</span>
- <div class="row">${tabs.map((tab) => btn("tab:" + tab, tab, adminPage === tab ? "lime" : "")).join("")}</div>
- <input id="filter" type="search" placeholder="Search recent records" aria-label="Search recent records">
- <div id="records"></div></div>`,
+    `<div id="admin"><aside>${tabs.map((t) => btn("tab:" + t, t, t === adminPage ? "lime" : "")).join("")}</aside><div class="workspace"><small>TEST ARCADE</small><h3>${adminPage}</h3>${special[adminPage] ?? '<input id="filter" type="search" placeholder="Search recent records" aria-label="Search recent records"><div id="records"></div>'}</div></div>`,
   );
+  if ($("#config"))
+    $("#config").onsubmit = (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const cents = (k) => Math.round(Number(f.get(k)) * 100);
+      send("configure", {
+        fee: Number(f.get("fee")),
+        minimum: cents("minimum"),
+        entry: cents("entry"),
+        maximum: cents("maximum"),
+        maintenance: f.has("maintenance"),
+      });
+    };
+  if ($("#liveList")) send("live", { ref: watching });
   const filter = $("#filter");
+  if (!filter) return;
   filter.value = adminQuery;
   filter.oninput = () => {
     adminQuery = filter.value;
@@ -792,13 +950,16 @@ function admin() {
   filter.oninput();
 }
 const pages = {
-  rules:
-    "Eat fruit for one point each. Avoid walls, your own body and your rival. In duels, each snake speeds up every two fruits. The last survivor wins. Simultaneous crashes are draws. Leaving forfeits the duel. You have 15 seconds to reconnect. If both stay offline until the timeout, the duel is drawn. " +
-    warning,
+  get rules() {
+    return (
+      "Eat fruit for one point each. Avoid walls, your own body and your rival. In duels, each snake speeds up every two fruits. The last survivor wins. Simultaneous crashes are draws. Leaving forfeits the duel. You have 15 seconds to reconnect. " +
+      warning()
+    );
+  },
   terms:
     "This is a test arcade. Credits cannot be bought, redeemed or transferred for real money. Do not cheat, automate play or share accounts. Test balances may be reset.",
   privacy:
-    "Supabase handles email and authentication. The online test server saves game data to Supabase, including your player ID, public name, avatar, results, replay data, test transactions and support requests. Free Duel rankings display names and scores publicly. Your browser stores your session and sound preference. Contact support for account or deletion requests.",
+    "Supabase handles email and authentication. The online test server saves game data to Supabase, including your player ID, public name, avatar, results, replay data, test transactions and support requests. Administrators can watch active games and review abuse alerts, including shared-network activity. Free Duel rankings display names and scores publicly. Your browser stores your session and sound preference. Contact support for account or deletion requests.",
   responsible:
     "Play for fun. Take regular breaks, set a time limit and stop if playing feels stressful. Never chase losses. This version uses test credits only.",
 };
@@ -808,6 +969,8 @@ document.addEventListener("click", async (e) => {
   const [a, id] = el.dataset.a.split(":");
   if (a === "close") return dialog.close();
   if (a === "home") {
+    if ($("#again") && $("#again button"))
+      send("rematch", { ref: $("#again").dataset.ref, cancel: true });
     home();
     return;
   }
@@ -869,6 +1032,13 @@ document.addEventListener("click", async (e) => {
         el.disabled = true;
         el.textContent = "Waiting for rival…";
       }
+      break;
+    case "again":
+    case "cancelAgain":
+      send("rematch", {
+        ref: $("#again").dataset.ref,
+        cancel: a === "cancelAgain",
+      });
       break;
     case "cancel":
       send("cancel_queue");
@@ -945,7 +1115,9 @@ document.addEventListener("click", async (e) => {
             x.result +
             " · " +
             x.points +
-            " pts " +
+            " pts · " +
+            esc(x.reason || "") +
+            " " +
             (x.available ? btn("replay:" + x.ref, "Replay") : ""),
         ),
       );
@@ -996,17 +1168,43 @@ document.addEventListener("click", async (e) => {
     case "support":
       modal(
         "Support",
-        '<label>Message to the site team<textarea maxlength="500" id="msg"></textarea></label>' +
-          btn("ticket", "Send message"),
+        `<label>Topic<select id="topic"><option>Support</option><option>Report</option><option>Dispute</option></select></label><div id="dispute" hidden><label>Match<select id="ref">${data.history.map((x) => `<option value="${esc(x.ref)}">${esc(x.at + " · " + x.opponent + " · " + x.result)}</option>`).join("")}</select></label></div><label>Message to the site team<textarea maxlength="500" id="msg"></textarea></label>${btn("ticket", "Send message", "lime")}<h3>My tickets</h3><div id="myTickets">${lines(data.inbox, ticketLine)}</div>`,
       );
+      send("data");
+      $("#topic").onchange = () =>
+        ($("#dispute").hidden = $("#topic").value !== "Dispute");
       break;
     case "ticket":
       if ($("#msg").value.trim()) {
-        send("support", { msg: $("#msg").value });
+        send("support", {
+          msg: $("#msg").value,
+          category: $("#topic").value,
+          ref: $("#ref").value,
+        });
         dialog.close();
       }
       break;
+    case "watch":
+      watching = id;
+      send("live", { ref: id });
+      break;
+    case "respond":
+      modal(
+        "Reply to ticket #" + Number(id),
+        '<label>Reply<textarea id="response" maxlength="500"></textarea></label>' +
+          btn("answer:" + id, "Send reply", "lime") +
+          btn("tab:" + adminPage, "Back"),
+      );
+      break;
+    case "answer":
+      if ($("#response").value.trim()) {
+        send("respond", { ticket: Number(id), reply: $("#response").value });
+        admin();
+      }
+      break;
     case "admin":
+      adminPage = "Dashboard";
+      adminQuery = "";
       admin();
       send("data");
       break;
@@ -1021,6 +1219,7 @@ document.addEventListener("click", async (e) => {
       send("player", { id, section: "matches", page: 0, includeEmail: true });
       break;
     case "tab":
+      watching = "";
       adminPage = id;
       adminQuery = "";
       admin();

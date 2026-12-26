@@ -11,7 +11,7 @@ const BASE_MOVE_MS = 160;
 const MIN_MOVE_MS = 75;
 const COUNTDOWN_SECONDS = 3;
 const RECONNECT_GRACE_MS = 15000;
-const CLIENT_HEARTBEAT_MS = 5000;
+const CLIENT_HEARTBEAT_MS = 2500;
 const settings = require("../supabase-config.js");
 const SUPABASE_URL = (
   process.env.SUPABASE_URL ||
@@ -45,10 +45,69 @@ setInterval(() => {
   for (const [key, list] of activity)
     if (Date.now() - list.at(-1).at > 10000) activity.delete(key);
 }, 30000).unref();
+const networks = new Map();
+function flag(c, event, detail) {
+  const now = Date.now();
+  if (now - (c.lastFlag || 0) < 10000) return;
+  c.lastFlag = now;
+  store.log(c.accountId, event, detail);
+}
+setInterval(() => {
+  for (const [key, r] of networks)
+    if (Date.now() - r.start > 60000) networks.delete(key);
+}, 60000).unref();
 const waiting = [];
 const matches = new Map();
 const suspendedPlayers = new Map();
 const expiredSessions = new Map();
+const rematches = new Map();
+function rematch(c, m) {
+  const r = rematches.get(m.ref);
+  store.check(
+    r && r.players.includes(c) && !waiting.includes(c) && !c.match,
+    "Rematch unavailable.",
+  );
+  if (m.cancel) {
+    cancelRematch(r);
+    return;
+  }
+  store.check(
+    !store.settings().maintenance && r.fee === store.settings().fee,
+    "Match terms changed. Search again.",
+  );
+  r.accept.add(c);
+  for (const p of r.players)
+    send(p, { type: "rematch_status", ref: r.ref, accepted: r.accept.has(p) });
+  if (r.accept.size === 2) {
+    cancelRematch(r, false);
+    try {
+      for (const p of r.players) {
+        store.check(
+          !p.match &&
+            !waiting.includes(p) &&
+            p.ws.readyState === WebSocket.OPEN &&
+            !store.user(p.accountId).blocked,
+        );
+        p.mode = r.mode;
+      }
+      createMatch(...r.players, r.amount);
+    } catch {
+      for (const p of r.players)
+        send(p, {
+          type: "error",
+          message: "Rematch unavailable. Check test balances.",
+        });
+    }
+  }
+}
+function cancelRematch(r, notify = true) {
+  if (!r || !rematches.delete(r.ref)) return;
+  clearTimeout(r.timer);
+  for (const p of r.players) {
+    p.rematch = null;
+    if (notify) send(p, { type: "rematch_status", ref: r.ref, closed: true });
+  }
+}
 
 const server = http.createServer((request, response) => {
   response.setHeader("X-Content-Type-Options", "nosniff");
@@ -101,6 +160,7 @@ const server = http.createServer((request, response) => {
     response.end(
       JSON.stringify({
         status: "ok",
+        schema: "arena-v2",
         storage: store.cloud ? "supabase" : "local",
         service: "snake-duel-match-server",
         queuedPlayers: waiting.length,
@@ -142,6 +202,24 @@ server.on("upgrade", (request, socket, head) => {
     socket.destroy();
     return;
   }
+  const network =
+    process.env.RENDER === "true"
+      ? request.headers["x-forwarded-for"]?.split(",").at(-1).trim()
+      : socket.remoteAddress;
+  if (network) {
+    let r = networks.get(network);
+    if (!r || Date.now() - r.start > 60000)
+      networks.set(
+        network,
+        (r = { start: Date.now(), count: 0, ids: new Set() }),
+      );
+    if (++r.count > 150) {
+      if (r.count === 151) store.log(null, "Connection limit reached");
+      socket.destroy();
+      return;
+    }
+    request.network = r;
+  }
   wss.handleUpgrade(request, socket, head, (ws) =>
     wss.emit("connection", ws, request),
   );
@@ -152,7 +230,15 @@ function send(client, message) {
   const deliver = () => {
     if (client?.ws?.readyState === WebSocket.OPEN) client.ws.send(packet);
   };
-  const pending = store.pending();
+  const pending = [
+    "state",
+    "online",
+    "pong",
+    "countdown",
+    "match_start",
+  ].includes(message.type)
+    ? null
+    : store.pending();
   if (pending) pending.then(deliver);
   else deliver();
 }
@@ -240,6 +326,10 @@ function publicState(match) {
       alive: snake.alive,
     })),
     scores: match.scores,
+    ping: match.players.map((p) => (p.connected ? (p.rtt ?? null) : -1)),
+    amount: match.amount,
+    prize: match.prize,
+    currency: match.mode,
     elapsedMs,
     speedMultipliers: match.scores.map(
       (score) => Math.round((BASE_MOVE_MS / moveInterval(score)) * 10) / 10,
@@ -281,6 +371,11 @@ function recordReplayFrame(match, state) {
 }
 
 function createMatch(first, second, amount) {
+  const cfg = store.settings();
+  store.check(
+    !cfg.maintenance &&
+      (!amount || (amount >= cfg.entry && amount <= cfg.maximum)),
+  );
   const players = [first, second].filter(Boolean);
   const match = {
     id: randomUUID(),
@@ -304,6 +399,9 @@ function createMatch(first, second, amount) {
     pausedAt: null,
     pausedDurationMs: 0,
   };
+  match.amount = amount || 0;
+  match.fee = store.settings().fee;
+  match.prize = store.prize(match.amount, match.fee);
   match.solo = !second;
   match.mode = first.mode;
   if (match.solo) {
@@ -314,6 +412,7 @@ function createMatch(first, second, amount) {
   match.food = makeFood(match.snakes);
   matches.set(match.id, match);
   players.forEach((player, index) => {
+    player.excessTurns = 0;
     player.match = match;
     player.playerIndex = index;
     player.connected = true;
@@ -326,7 +425,9 @@ function createMatch(first, second, amount) {
       players: players.map((item) => ({ name: item.name })),
     });
   });
-  runCountdown(match);
+  const saved = store.pending();
+  if (saved) saved.then(() => runCountdown(match));
+  else runCountdown(match);
 }
 
 function stopCountdown(match) {
@@ -386,8 +487,18 @@ function startMatch(match) {
 
 function scheduleNextTick(match) {
   if (match.finished || match.paused) return;
+  match.lastTick = Date.now();
   match.tickTimer = setTimeout(() => {
-    tickMatch(match);
+    try {
+      if (Date.now() - match.lastTick > 2000) throw Error("Server delay");
+      tickMatch(match);
+    } catch (err) {
+      if (match.finished) throw err;
+      finishMatch(match, null, {
+        cancelled: true,
+        reason: "Technical interruption",
+      });
+    }
     scheduleNextTick(match);
   }, HEARTBEAT_MS);
 }
@@ -419,7 +530,8 @@ function tickMatch(match) {
     (head, index) =>
       moving[index] && Boolean(match.food && isSame(head, match.food)),
   );
-  const dead = [false, false];
+  const dead = [false, false],
+    causes = [];
 
   match.snakes.forEach((snake, index) => {
     if (!moving[index]) return;
@@ -431,8 +543,12 @@ function tickMatch(match) {
       head.x >= BOARD - 1 ||
       head.y >= BOARD - 1 ||
       ownBody.some((point) => isSame(point, head))
-    )
+    ) {
       dead[index] = true;
+      causes[index] = ownBody.some((p) => isSame(p, head))
+        ? "hit own body"
+        : "hit the wall";
+    }
   });
 
   for (let index = 0; index < (match.solo ? 0 : 2); index++) {
@@ -443,8 +559,10 @@ function tickMatch(match) {
       moving[otherIndex] && !eating[otherIndex]
         ? other.body.slice(0, -1)
         : other.body;
-    if (otherBody.some((point) => isSame(point, nextHeads[index])))
+    if (otherBody.some((point) => isSame(point, nextHeads[index]))) {
       dead[index] = true;
+      causes[index] = "hit the other snake";
+    }
   }
   if (moving[0] && moving[1] && isSame(nextHeads[0], nextHeads[1])) {
     dead[0] = true;
@@ -461,6 +579,17 @@ function tickMatch(match) {
   }
 
   if (dead[0] || dead[1]) {
+    match.reason =
+      moving[0] &&
+      moving[1] &&
+      (isSame(nextHeads[0], nextHeads[1]) ||
+        (isSame(nextHeads[0], match.snakes[1].body[0]) &&
+          isSame(nextHeads[1], match.snakes[0].body[0])))
+        ? "Head-on collision"
+        : causes
+            .map((v, i) => (i ? "Red" : "Blue") + " " + v)
+            .filter(Boolean)
+            .join(" · ");
     match.snakes.forEach((snake, index) => {
       snake.alive = !dead[index];
     });
@@ -481,6 +610,7 @@ function tickMatch(match) {
   const state = publicState(match);
   recordReplayFrame(match, state);
   match.players.forEach((player) => send(player, { type: "state", state }));
+  if (!match.food) match.reason = "Board filled";
   if (!match.food)
     finishMatch(
       match,
@@ -526,13 +656,33 @@ function finishMatch(match, winner, options = {}) {
   matches.delete(match.id);
   const state = publicState(match);
   recordReplayFrame(match, state);
-  store.finish(match, winner);
+  match.reason = options.reason || match.reason;
+  store.finish(match, winner, options.cancelled);
+  const again =
+    !match.solo &&
+    !options.cancelled &&
+    match.players.every((p) => p.ws.readyState === WebSocket.OPEN);
+  if (again) {
+    const r = {
+      players: match.players,
+      mode: match.mode,
+      amount: match.amount,
+      fee: match.fee,
+      ref: match.id,
+      accept: new Set(),
+    };
+    rematches.set(r.ref, r);
+    for (const p of r.players) p.rematch = r;
+    r.timer = setTimeout(() => cancelRematch(r), 45000);
+  }
   match.players.forEach((player, index) => {
     player.match = null;
     player.playerIndex = null;
     if (options.forfeitIndex !== undefined && index !== options.forfeitIndex) {
       send(player, {
         type: "opponent_left",
+        ref: match.id,
+        again,
         winner,
         state,
         reason: options.reason || "forfeit",
@@ -540,9 +690,12 @@ function finishMatch(match, winner, options = {}) {
     } else {
       send(player, {
         type: "match_over",
+        ref: match.id,
+        again,
         winner,
         state,
-        reason: index === options.forfeitIndex ? "forfeit" : undefined,
+        reason: match.reason,
+        cancelled: options.cancelled,
       });
     }
   });
@@ -551,7 +704,7 @@ function finishMatch(match, winner, options = {}) {
 function leaveMatch(client) {
   const match = client.match;
   if (!match || match.finished) return;
-  if (match.solo) return finishMatch(match, null);
+  if (match.solo) return finishMatch(match, null, { reason: "Run ended" });
   const quitterIndex = client.playerIndex;
   const winner = 1 - quitterIndex;
   const disconnectedOpponent = match.disconnected.get(winner);
@@ -589,6 +742,8 @@ function pauseMatchForDisconnect(client) {
     () => expireDisconnectedPlayer(match, index, client),
     RECONNECT_GRACE_MS,
   );
+  if (match.disconnected.size === 2)
+    return expireDisconnectedPlayer(match, index, client);
   const opponent = match.players[1 - index];
   send(opponent, {
     type: "opponent_disconnected",
@@ -693,7 +848,7 @@ function expireDisconnectedPlayer(match, index, client) {
   const state = publicState(match);
   if (match.disconnected.has(otherIndex)) {
     const disconnectedPlayers = [...match.disconnected.entries()];
-    finishMatch(match, null);
+    finishMatch(match, null, { cancelled: true, reason: "both_disconnected" });
     for (const [playerIndex, player] of disconnectedPlayers) {
       rememberExpiredSession(player.playerId, {
         type: "match_expired",
@@ -733,6 +888,17 @@ async function processHello(client, message, requestId) {
       "Player-" + auth.accountId.slice(0, 6),
     );
     client.name = u.name;
+    if (u.blocked) {
+      send(client, { type: "error", message: "Account suspended." });
+      client.ws.close(4001, "Account suspended");
+      return;
+    }
+    const ids = client.network?.ids;
+    if (ids && !ids.has(auth.accountId)) {
+      ids.add(auth.accountId);
+      if (ids.size === 3)
+        flag(client, "Multiple accounts on one network", [...ids].join(" · "));
+    }
     for (const other of clients)
       if (
         other !== client &&
@@ -813,7 +979,28 @@ async function handleMessage(client, payload) {
   }
   if (!message || typeof message.type !== "string") return;
   if (
+    message.type !== "hello" &&
+    (!client.ready || client.ws.readyState !== WebSocket.OPEN)
+  )
+    return;
+  if (
+    ["player", "block", "resolve", "configure", "respond", "live"].includes(
+      message.type,
+    ) &&
+    (!store.admin(client.accountId) || store.user(client.accountId)?.blocked)
+  ) {
+    flag(client, "Denied administrator action", message.type);
+    return send(client, {
+      type: "error",
+      message: "Administrator access required.",
+    });
+  }
+  if (
     ![
+      "rematch",
+      "live",
+      "configure",
+      "respond",
       "hello",
       "solo",
       "join_queue",
@@ -831,8 +1018,10 @@ async function handleMessage(client, payload) {
       "resolve",
       "block",
     ].includes(message.type)
-  )
+  ) {
+    flag(client, "Unsupported action", message.type);
     return send(client, { type: "error", message: "Unsupported action." });
+  }
   if (
     message.type === "turn" &&
     !["up", "down", "left", "right"].includes(message.direction)
@@ -842,6 +1031,12 @@ async function handleMessage(client, payload) {
   if (
     client.accountId &&
     [
+      "rematch",
+      "block",
+      "configure",
+      "resolve",
+      "respond",
+      "live",
       "wallet",
       "support",
       "profile",
@@ -856,6 +1051,12 @@ async function handleMessage(client, payload) {
       key = client.accountId;
     const events = (activity.get(key) || []).filter((x) => now - x.at < 10000);
     const limit = {
+      rematch: 6,
+      block: 6,
+      configure: 4,
+      resolve: 10,
+      respond: 8,
+      live: 16,
       wallet: 6,
       support: 2,
       profile: 5,
@@ -865,11 +1066,13 @@ async function handleMessage(client, payload) {
       replay: 8,
       data: 25,
     }[message.type];
-    if (events.filter((x) => x.type === message.type).length >= limit)
+    if (events.filter((x) => x.type === message.type).length >= limit) {
+      flag(client, "Request limit reached", message.type);
       return send(client, {
         type: "error",
         message: "Please wait a few seconds before trying again.",
       });
+    }
     events.push({ type: message.type, at: now });
     activity.set(key, events);
   }
@@ -880,6 +1083,14 @@ async function handleMessage(client, payload) {
     return;
   }
   if (!client.ready || client.ws.readyState !== WebSocket.OPEN) return;
+  if (["solo", "join_queue"].includes(message.type)) {
+    if (store.settings().maintenance)
+      return send(client, {
+        type: "error",
+        message: "Maintenance in progress. New games are paused.",
+      });
+    cancelRematch(client.rematch);
+  }
   if (message.type === "solo" && !client.match && !waiting.includes(client)) {
     if (client.accountId && store.user(client.accountId).blocked)
       return send(client, { type: "error", message: "Account suspended." });
@@ -894,7 +1105,8 @@ async function handleMessage(client, payload) {
         client.accountId && !store.user(client.accountId).blocked,
         "Sign in with an active verified account.",
       );
-      if (message.type === "join_queue") queue.join(client, message);
+      if (message.type === "rematch") rematch(client, message);
+      else if (message.type === "join_queue") queue.join(client, message);
       else if (message.type === "reply") queue.reply(client, message);
       else if (!waiting.includes(client)) {
         if (
@@ -904,14 +1116,38 @@ async function handleMessage(client, payload) {
         )
           return;
 
+        if (message.type === "live") {
+          const selected = matches.get(message.ref);
+          return send(client, {
+            type: "live",
+            online: clients.size,
+            queued: waiting.length,
+            rows: [...matches.values()].map((x) => ({
+              ref: x.id,
+              mode: x.mode,
+              names: x.players.map((p) => p.name),
+              scores: x.scores,
+              paused: x.paused,
+              phase: x.phase,
+            })),
+            ref: message.ref,
+            state: selected ? publicState(selected) : null,
+          });
+        }
         if (message.type === "player") {
           const detail = store.playerDetails(client.accountId, message);
+          if (message.includeEmail === true)
+            store.log(client.accountId, "Viewed player details", message.id);
           if (message.includeEmail === true)
             detail.email = await lookupEmail(detail.player.id);
           if (!store.user(client.accountId)?.blocked) send(client, detail);
           return;
         }
         const result = store.action(client.accountId, message);
+        if (message.type === "configure") {
+          queue.clear();
+          for (const r of rematches.values()) cancelRematch(r);
+        }
         if (message.type === "block" && store.user(message.id)?.blocked)
           for (const p of waiting.slice())
             if (p.accountId === message.id) {
@@ -940,7 +1176,11 @@ async function handleMessage(client, payload) {
       !client.match.startedAt
     )
       return;
-    if (snake.turnLocked) return;
+    if (snake.turnLocked) {
+      if ((client.excessTurns = (client.excessTurns || 0) + 1) === 60)
+        flag(client, "Excess direction commands", client.match.id);
+      return;
+    }
     if (next.x === snake.nextDirection.x && next.y === snake.nextDirection.y)
       return;
     if (next.x === -snake.nextDirection.x && next.y === -snake.nextDirection.y)
@@ -955,12 +1195,13 @@ async function handleMessage(client, payload) {
   }
 }
 
-wss.on("connection", (ws) => {
+wss.on("connection", (ws, request) => {
   const client = {
     ws,
     playerId: null,
     name: "Guest",
     accountId: null,
+    network: request.network,
     authStatus: "guest",
     identityReady: null,
     identityRequestId: 0,
@@ -975,7 +1216,10 @@ wss.on("connection", (ws) => {
     if (!client.ready) ws.close(1008, "Handshake timeout");
   }, 15000);
   ws.once("close", () => clearTimeout(helloTimer));
-  ws.on("pong", () => {
+  ws.on("pong", (payload) => {
+    if (!client.challenge || payload.toString() !== client.challenge) return;
+    client.challenge = null;
+    client.rtt = Date.now() - client.pingAt;
     client.alive = true;
   });
   let count = 0,
@@ -985,7 +1229,10 @@ wss.on("connection", (ws) => {
       last = Date.now();
       count = 0;
     }
-    if (++count > 40) return ws.close(1008);
+    if (++count > 40) {
+      flag(client, "Message flood");
+      return ws.close(1008);
+    }
     handleMessage(client, payload).catch((error) => {
       console.warn("Message handling failed:", error.message);
       send(client, {
@@ -996,6 +1243,7 @@ wss.on("connection", (ws) => {
   });
   ws.on("error", (error) => console.warn("WebSocket error:", error.message));
   ws.on("close", () => {
+    cancelRematch(client.rematch);
     removeFromQueue(client);
     if (!shuttingDown) pauseMatchForDisconnect(client);
     clients.delete(client);
@@ -1010,7 +1258,9 @@ const heartbeat = setInterval(() => {
       continue;
     }
     client.alive = false;
-    client.ws.ping();
+    client.pingAt = Date.now();
+    client.challenge = randomUUID();
+    client.ws.ping(client.challenge);
     send(client, { type: "online", online: clients.size });
   }
 }, CLIENT_HEARTBEAT_MS);
