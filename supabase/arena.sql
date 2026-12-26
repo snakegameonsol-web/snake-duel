@@ -51,7 +51,7 @@ begin
      execute format('insert into duel.%I select * from jsonb_populate_recordset(null::duel.%I,$1)',t,t) using changes->t->'rows';
    end if;
  end loop;
- update duel.head set revision=target;
+ update duel.head set revision=target where singleton=true;
  if not exists(select 1 from duel.backups where day=current_date) then
    foreach t in array names loop
      execute format('select coalesce(jsonb_agg(r order by rid),''[]'') from duel.%I r',t) into rows_json;

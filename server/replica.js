@@ -25,7 +25,13 @@ module.exports = function replica(db, url, key) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(20000),
     });
-    if (!res.ok) throw Error("Storage HTTP " + res.status);
+    if (!res.ok) {
+      const error = await res.json().catch(() => ({}));
+      const code = /^[A-Z0-9]{5,12}$/.test(error?.code)
+        ? error.code
+        : "unknown";
+      throw Error("Storage HTTP " + res.status + " (" + code + ")");
+    }
     return res.json();
   }
   const read = (t, where = "") =>
