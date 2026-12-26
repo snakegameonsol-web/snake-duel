@@ -14,10 +14,13 @@ db.exec(`pragma journal_mode=WAL;
 create table if not exists users(id text primary key,name text,icon text default '◆',blocked integer default 0);
 create table if not exists ledger(id text, currency text,amount integer,kind text,ref text,at text default current_timestamp);
 create index if not exists wallet on ledger(id,currency);
+create unique index if not exists wallet_requests on ledger(id,ref) where ref<>'' and kind in ('Deposit','Withdraw');
 create table if not exists holds(ref text primary key,a text,b text,c text,n integer);
 create table if not exists games(ref text,id text,mode text,opponent text,result text,points integer,seat integer,at text default current_timestamp,primary key(ref,id));
 create table if not exists replay(ref text primary key,data text);
-create table if not exists support(id text,msg text,at text default current_timestamp);`);
+create table if not exists support(id text,msg text,at text default current_timestamp,closed integer default 0);`);
+if (!all("pragma table_info(support)").some((x) => x.name === "closed"))
+  db.exec("alter table support add column closed integer default 0");
 function atomic(fn) {
   db.exec("begin immediate");
   try {
@@ -138,17 +141,24 @@ function data(id) {
     ),
     admin: admin(id)
       ? {
-          users: all("select * from users order by rowid desc limit 100"),
+          summary: all(
+            "select (select count(*) from users) players,(select count(distinct ref) from games) matches,(select count(*) from support where closed=0) open",
+          )[0],
+          users: all("select * from users order by rowid desc limit 500"),
+          matches: all("select * from games order by rowid desc limit 100"),
           entries: all("select * from ledger order by rowid desc limit 100"),
           revenue: all(
             "select currency,sum(amount) total from ledger where id='house' group by currency",
           ),
-          tickets: all("select * from support order by rowid desc limit 50"),
+          tickets: all(
+            "select rowid as ticket,* from support order by closed,rowid desc limit 100",
+          ),
         }
       : null,
   };
 }
 function action(id, m) {
+  check(user(id) && !user(id).blocked, "Account unavailable.");
   switch (m.type) {
     case "wallet":
       check(
@@ -156,7 +166,34 @@ function action(id, m) {
         "Enter at least 3.00.",
       );
       check(["Deposit", "Withdraw"].includes(m.kind));
-      post(id, m.currency, m.kind === "Deposit" ? m.amount : -m.amount, m.kind);
+      check(
+        typeof m.requestId === "string" &&
+          /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+            m.requestId,
+          ),
+        "Please reload the game before using the wallet.",
+      );
+      const prior = all(
+        "select * from ledger where id=? and ref=?",
+        id,
+        m.requestId,
+      )[0];
+      if (prior) {
+        check(
+          prior.currency === m.currency &&
+            prior.kind === m.kind &&
+            Math.abs(prior.amount) === m.amount,
+          "Conflicting request.",
+        );
+        break;
+      }
+      post(
+        id,
+        m.currency,
+        m.kind === "Deposit" ? m.amount : -m.amount,
+        m.kind,
+        m.requestId,
+      );
       break;
     case "profile":
       check(
@@ -170,6 +207,18 @@ function action(id, m) {
         m.name.trim(),
         m.icon,
         id,
+      );
+      break;
+    case "resolve":
+      check(
+        admin(id) &&
+          Number.isSafeInteger(m.ticket) &&
+          typeof m.closed === "boolean",
+      );
+      run(
+        "update support set closed=? where rowid=?",
+        Number(m.closed),
+        m.ticket,
       );
       break;
     case "block":

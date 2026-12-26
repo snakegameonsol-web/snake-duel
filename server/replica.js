@@ -40,7 +40,11 @@ module.exports = function replica(db, url, key) {
             ")",
         );
         for (const item of snapshot[table])
-          insert.run(...cols.map((c) => item[c.name]));
+          insert.run(
+            ...cols.map(
+              (c) => item[c.name] ?? (c.name === "closed" ? 0 : null),
+            ),
+          );
       }
       db.exec("commit");
     } catch (e) {

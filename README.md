@@ -15,7 +15,7 @@ Open http://localhost:10000/ in a browser. The single-player mode works without 
 
 - The existing public project URL and publishable key in supabase-config.js are defaults. To switch projects, supply SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY together. These settings are public in the browser. Never put a secret or service-role key there.
 - Enable email sign-ups and Confirm email in Supabase Auth. Set Site URL to the deployed HTTPS origin and allow the exact root redirect URL with trailing slash. Add http://localhost:10000/ for local testing. Configure outgoing email and check sign-up, confirmation, sign-in, reset and delivery with a real inbox before inviting players.
-- Set ADMIN_ID to the administrator's Supabase user UUID on the server. Restart and open Profile → Admin panel. Leave unset to disable. The panel displays the latest 100 users and ledger entries, revenue by currency and the latest 50 support messages. Blocking restricts access to account features and future matches. Support is an inbox without outgoing email.
+- Set ADMIN_ID to the administrator's Supabase user UUID on the server. Restart and open Profile → Admin panel. Leave unset to disable. The panel displays the latest 500 players, 100 individual match results, 100 ledger entries, revenue by currency and 100 tickets prioritizing open issues. Blocking restricts access to account features and future matches. Support is an inbox without outgoing email.
 - Previous Supabase match_history records are untouched. New game data starts in a separate SQLite database. The old SQL scripts and config.js are legacy files and are not needed for this build. There is no automatic import.
 
 ## Deploy the test arcade
@@ -26,7 +26,11 @@ The free instance sleeps. Allow time for a cold start. The /health endpoint must
 
 ## Tests
 
-    npm test --prefix server
+    cd server
+    node --test store.test.js replica.test.js
+    node load.test.js
+    node auth.test.js
+    cd ..
     npm run browser --prefix server
 
 Browser tests require Chrome and free ports 19991 and 19992. They use a local mock identity service, temporary in-memory balances and two isolated authenticated browser contexts. They do not send email or exercise a payment provider.
@@ -38,3 +42,7 @@ Use Wallet to simulate a deposit or withdrawal of at least 3.00 in USD, EUR or G
 ## Before considering real money
 
 Keep the simulation separate. This code has no live payment switch. The operator still needs a confirmed jurisdiction, a country access policy, review of the rules and disclosures including the draw provision, provider approval for the exact business model, age and identity controls, responsible-play tools, verified payouts and reconciliation, fraud monitoring, support procedures, independent security testing and final legal/privacy documents. The existing English information pages describe only the test arcade.
+
+## Test scope
+
+The loopback load test uses ports 19987 and 19988, mock identity and in-memory storage. It checks 100 connections and 50 simultaneous free matches. It excludes hosted network latency, cloud snapshots and real email. Use a separate test database for any hosted load trial. The test wallet accepts unique request IDs and rejects conflicting replays. The per-account rate limit resets on process restart. Review independent session revocation, storage scalability, anti-automation and financial controls before moving beyond a small test group.

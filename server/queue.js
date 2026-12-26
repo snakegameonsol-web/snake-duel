@@ -70,6 +70,11 @@ module.exports = function (waiting, send, createMatch) {
     cancel,
     join(c, m) {
       store.check(!waiting.includes(c) && !c.match);
+      store.check(
+        !m.room ||
+          (typeof m.room === "string" && /^[a-f0-9-]{36}$/.test(m.room)),
+        "Invalid invite.",
+      );
       c.mode = m.mode;
       store.check(["Free", "USD", "EUR", "GBP"].includes(c.mode));
       c.room =
@@ -95,7 +100,7 @@ module.exports = function (waiting, send, createMatch) {
     },
     reply(c, m) {
       if (!c.offer || m.key !== c.offer.key) return;
-      if (!m.accept) return cancel(c, true);
+      if (m.accept !== true) return cancel(c, true);
       c.accepted = true;
       if (c.offer.every((x) => x.accepted)) start(c.offer);
     },

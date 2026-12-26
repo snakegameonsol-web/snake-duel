@@ -526,3 +526,48 @@ dialog:has(#login) .close {
     grid-template-columns: repeat(3, 64px);
   }
 }
+body[data-pad="swipe"] #pad {
+  display: none;
+}
+body.playing[data-pad="swipe"] .arena:has(#pad) {
+  display: block;
+}
+body.playing[data-pad="swipe"] .arena .board {
+  width: min(100%, calc(100dvh - 112px));
+}
+@media (orientation: portrait) {
+  body[data-pad="left"] #pad {
+    justify-content: start;
+  }
+  body[data-pad="right"] #pad {
+    justify-content: end;
+  }
+}
+@media (orientation: landscape) and (max-height: 510px) {
+  body.playing[data-pad="left"] .arena:has(#pad:not([hidden])) {
+    grid-template-columns: 230px 1fr;
+  }
+  body[data-pad="left"] #pad {
+    grid-area: 2/1;
+  }
+}
+@media (max-width: 850px), (any-pointer: coarse) {
+  body.playing {
+    overscroll-behavior: none;
+  }
+  body.playing main {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  body.playing #panel h2 {
+    font-size: 24px;
+  }
+  body.playing .layout {
+    gap: 10px;
+  }
+  #pad button {
+    border-radius: 18px;
+  }
+  #pad button:active {
+    box-shadow: 0 0 16px #bbfc5655;
+  }
+}

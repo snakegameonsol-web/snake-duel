@@ -63,7 +63,40 @@ function beep(f) {
   o.start();
   o.stop(audio.currentTime + 0.17);
 }
-function paint(state) {
+let frameId, previous, grid;
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+function paint(state, animate = false) {
+  cancelAnimationFrame(frameId);
+  const from = previous;
+  previous = state;
+  if (
+    !animate ||
+    !from ||
+    reduced.matches ||
+    from.snakes.length !== state.snakes.length
+  )
+    return draw(state);
+  const start = performance.now();
+  function frame(now) {
+    const t = Math.min(1, Math.max(0, (now - start) / 65));
+    const snakes = state.snakes.map((snake, i) => ({
+      ...snake,
+      body: snake.body.map((point, j) => {
+        const old = from.snakes[i].body[j] || point;
+        if (Math.abs(old.x - point.x) + Math.abs(old.y - point.y) > 1)
+          return point;
+        return {
+          x: old.x + (point.x - old.x) * t,
+          y: old.y + (point.y - old.y) * t,
+        };
+      }),
+    }));
+    draw({ ...state, snakes });
+    if (t < 1) frameId = requestAnimationFrame(frame);
+  }
+  frameId = requestAnimationFrame(frame);
+}
+function draw(state) {
   ctx.fillStyle = "#080f1e";
   ctx.fillRect(0, 0, 750, 750);
   function tile(x, y, color, pad = 2, r = 7) {
@@ -72,18 +105,41 @@ function paint(state) {
     ctx.roundRect(x * 30 + pad, y * 30 + pad, 30 - pad * 2, 30 - pad * 2, r);
     ctx.fill();
   }
-  for (let x = 0; x < 25; x++)
-    for (let y = 0; y < 25; y++) {
-      if (!x || !y || x === 24 || y === 24) tile(x, y, "#263953", 2, 5);
-      else tile(x, y, "#101d30", 1, 1);
-    }
+  if (!grid) {
+    for (let x = 0; x < 25; x++)
+      for (let y = 0; y < 25; y++) {
+        if (!x || !y || x === 24 || y === 24) tile(x, y, "#263953", 2, 5);
+        else tile(x, y, "#101d30", 1, 1);
+      }
+    grid = document.createElement("canvas");
+    grid.width = grid.height = 750;
+    grid.getContext("2d").drawImage(canvas, 0, 0);
+  } else ctx.drawImage(grid, 0, 0);
   state.snakes.forEach(({ body, direction: d }, i) => {
     const color = i ? "#ff465f" : "#249aff";
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = "round";
+    ctx.beginPath();
+    body.forEach(({ x, y }, j) =>
+      ctx[j ? "lineTo" : "moveTo"](x * 30 + 15, y * 30 + 15),
+    );
+    ctx.lineWidth = 24;
+    ctx.strokeStyle = i ? "#9b214a" : "#164bb8";
+    ctx.stroke();
+    ctx.lineWidth = 18;
+    ctx.strokeStyle = color;
+    ctx.stroke();
     body.forEach(({ x, y }, j) => {
-      ctx.globalAlpha = 1 - (0.45 * j) / body.length;
-      tile(x, y, color, j ? 1.6 : 0, 8);
+      if (!j) return;
+      ctx.fillStyle = i ? "#ff98aa" : "#86e2ff";
+      ctx.beginPath();
+      ctx.arc(x * 30 + 14, y * 30 + 12, 4 * (1 - j / body.length) + 1, 0, 7);
+      ctx.fill();
     });
-    ctx.globalAlpha = 1;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 14;
+    tile(body[0].x, body[0].y, color, 0, 11);
+    ctx.restore();
     const { x, y } = body[0];
     ctx.save();
     ctx.translate(x * 30 + 15, y * 30 + 15);
@@ -227,7 +283,7 @@ function showOffer(m) {
     if ($("#seconds")) $("#seconds").textContent = Math.max(0, --n);
   }, 1000);
 }
-function scores(s) {
+function scores(s, animate = false) {
   s.scores.forEach(
     (n, i) =>
       ($(i ? "#red" : "#blue").textContent =
@@ -236,7 +292,7 @@ function scores(s) {
   if (s.scores.length === 1) $("#red").textContent = "Solo";
   if (s.scores[seat] > lastScore) beep(750);
   lastScore = s.scores[seat];
-  paint(s);
+  paint(s, animate);
 }
 function receive(m) {
   if (m.online !== undefined) $("#online").textContent = m.online + " online";
@@ -293,7 +349,7 @@ function receive(m) {
     case "state":
     case "opponent_reconnected":
       overlay();
-      if (m.state) scores(m.state);
+      if (m.state) scores(m.state, m.type === "state");
       break;
     case "opponent_disconnected":
       overlay("Opponent offline · 15s to return");
@@ -333,6 +389,9 @@ function receive(m) {
       replay(m);
       break;
     case "error":
+      document
+        .querySelectorAll('[data-a="Deposit"],[data-a="Withdraw"]')
+        .forEach((b) => (b.disabled = false));
       if (busy === "queue" || busy === "offer") home();
       notify(m.message);
   }
@@ -356,6 +415,10 @@ function connect() {
   };
   ws.onclose = (e) => {
     ready = false;
+    data = null;
+    account = false;
+    $("#account").textContent = "Sign in";
+    if (dialog.open && !$("#login")) dialog.close();
     $("#online").textContent = "Offline";
     if (["game", "queue", "offer"].includes(busy)) home();
     if (e.code !== 4001)
@@ -607,26 +670,84 @@ function profile() {
     `<p>${w} wins · ${count("Loss")} losses · ${count("Draw")} draws · ${n ? Math.round((w * 100) / n) : 0}% wins<br>Solo best · ${data.stats.find((x) => x.result === "Score")?.best || 0}</p><label>Display name<input id="name" maxlength="18" value="${esc(data.profile.name)}"></label><label>Avatar<select id="icon">${["◆", "⚡", "★", "☘", "♜", "☀"].map((x) => "<option " + (x === data.profile.icon ? "selected" : "") + ">" + x + "</option>").join("")}</select></label>${btn("save", "Save profile", "lime") + btn("logout", "Sign out") + (data.admin ? btn("admin", "Admin panel") : "")}`,
   );
 }
+let adminPage = "Players",
+  adminQuery = "";
 function admin() {
   const a = data.admin;
+  if (!a) return;
+  const tabs = ["Players", "Matches", "Transactions", "Support"];
+  const views = {
+    Players: [
+      a.users,
+      (x) =>
+        esc(x.name) +
+        " · " +
+        (x.blocked ? "Suspended" : "Active") +
+        "<br>" +
+        esc(x.id) +
+        (x.id === data.profile.id
+          ? " (you)"
+          : btn("block:" + x.id, x.blocked ? "Unblock" : "Block")),
+    ],
+    Matches: [
+      a.matches,
+      (x) =>
+        esc(
+          x.at +
+            " UTC · " +
+            x.mode +
+            " · " +
+            x.result +
+            " · " +
+            x.points +
+            " pts",
+        ) +
+        "<br>" +
+        esc(x.id + " vs " + x.opponent) +
+        "<br>" +
+        esc(x.ref),
+    ],
+    Transactions: [
+      a.entries,
+      (x) => entry(x) + "<br>" + esc(x.id + " " + x.ref),
+    ],
+    Support: [
+      a.tickets,
+      (x) =>
+        esc(x.at + " UTC · " + x.id) +
+        "<br>" +
+        esc(x.msg) +
+        btn(
+          (x.closed ? "reopen:" : "resolve:") + x.ticket,
+          x.closed ? "Reopen" : "Resolve",
+        ),
+    ],
+  };
   modal(
     "Admin panel",
-    '<div id="admin">Test revenue</div>' +
-      lines(a.revenue, (x) => x.currency + " " + money(x.total)) +
-      "<h3>Players</h3>" +
-      lines(
-        a.users,
-        (x) =>
-          esc(x.name) +
-          " " +
-          esc(x.id) +
-          btn("block:" + x.id, x.blocked ? "Unblock" : "Block"),
-      ) +
-      "<h3>Support</h3>" +
-      lines(a.tickets, (x) => esc(x.id + " · " + x.msg)) +
-      "<h3>Transactions</h3>" +
-      lines(a.entries, (x) => esc(x.id) + " · " + entry(x)),
+    `<div id="admin"><small>TEST ARCADE</small>
+ <p>${a.summary.players} players · ${a.summary.matches} games · ${a.summary.open} open tickets</p>
+ <strong>Test revenue</strong> <span>${a.revenue.map((x) => x.currency + " " + money(x.total)).join(" · ") || "0.00"}</span>
+ <div class="row">${tabs.map((tab) => btn("tab:" + tab, tab, adminPage === tab ? "lime" : "")).join("")}</div>
+ <input id="filter" type="search" placeholder="Search recent records" aria-label="Search recent records">
+ <div id="records"></div></div>`,
   );
+  const filter = $("#filter");
+  filter.value = adminQuery;
+  filter.oninput = () => {
+    adminQuery = filter.value;
+    const [items, render] = views[adminPage];
+    $("#records").innerHTML = lines(
+      items.filter((x) =>
+        Object.values(x)
+          .join(" ")
+          .toLowerCase()
+          .includes(adminQuery.trim().toLowerCase()),
+      ),
+      render,
+    );
+  };
+  filter.oninput();
 }
 const pages = {
   rules:
@@ -745,7 +866,12 @@ document.addEventListener("click", async (e) => {
       break;
     case "Deposit":
     case "Withdraw":
+      if (!ready) return notify("Waiting for connection.");
+      document
+        .querySelectorAll('[data-a="Deposit"],[data-a="Withdraw"]')
+        .forEach((b) => (b.disabled = true));
       send("wallet", {
+        requestId: crypto.randomUUID(),
         currency: $("#currency").value,
         kind: a,
         amount: Math.round(+$("#amount").value * 100),
@@ -794,8 +920,31 @@ document.addEventListener("click", async (e) => {
       modal(
         "Settings",
         btn("sound", "Sound " + (sound ? "on" : "off")) +
+          '<label>Mobile controls<select id="hand">' +
+          ["center", "left", "right", "swipe"]
+            .map(
+              (v) =>
+                '<option value="' +
+                v +
+                '" ' +
+                (v === document.body.dataset.pad ? "selected" : "") +
+                ">" +
+                {
+                  left: "Left hand",
+                  right: "Right hand",
+                  center: "Centered",
+                  swipe: "Swipe only",
+                }[v] +
+                "</option>",
+            )
+            .join("") +
+          "</select></label>" +
           "<p>Move with arrow keys, WASD or swipe across the board.</p>",
       );
+      $("#hand").onchange = (e) => {
+        localStorage.pad = e.target.value;
+        applyPad();
+      };
       break;
     case "sound":
       sound = !sound;
@@ -819,8 +968,17 @@ document.addEventListener("click", async (e) => {
       admin();
       send("data");
       break;
+    case "tab":
+      adminPage = id;
+      adminQuery = "";
+      admin();
+      break;
+    case "resolve":
+    case "reopen":
+      send("resolve", { ticket: Number(id), closed: a === "resolve" });
+      break;
     case "block":
-      send("block", { id });
+      if (confirm(el.textContent + " this player?")) send("block", { id });
       break;
   }
 });
@@ -864,7 +1022,7 @@ canvas.onpointermove = (e) => {
     start = e;
   }
 };
-canvas.onpointerup = () => (start = null);
+canvas.onpointerup = canvas.onpointercancel = () => (start = null);
 home();
 if (auth)
   auth.onAuthStateChange((event, session) => {
@@ -910,6 +1068,10 @@ function ranking() {
   );
 }
 
+function applyPad() {
+  document.body.dataset.pad = localStorage.pad || "center";
+}
+applyPad();
 function steer(event) {
   const direction = event.target.closest("button")?.dataset.direction;
   if (direction && busy === "game" && !dialog.open) send("turn", { direction });

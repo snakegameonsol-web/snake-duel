@@ -39,13 +39,25 @@ const DIRECTIONS = {
   right: { x: 1, y: 0 },
 };
 
-const clients = new Set();
+const clients = new Set(),
+  activity = new Map();
+setInterval(() => {
+  for (const [key, list] of activity)
+    if (Date.now() - list.at(-1).at > 10000) activity.delete(key);
+}, 30000).unref();
 const waiting = [];
 const matches = new Map();
 const suspendedPlayers = new Map();
 const expiredSessions = new Map();
 
 const server = http.createServer((request, response) => {
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.setHeader("Referrer-Policy", "no-referrer");
+  response.setHeader(
+    "Content-Security-Policy",
+    "frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+  );
+  response.setHeader("Cache-Control", "no-cache");
   request.url = request.url.split("?")[0];
   const files = {
     "/": "index.html",
@@ -732,6 +744,20 @@ async function processHello(client, message, requestId) {
       }
   }
   client.ready = true;
+  if (client.accountId) {
+    let expiry = Date.now() + 3600000;
+    try {
+      const exp = JSON.parse(
+        Buffer.from(message.accessToken.split(".")[1], "base64url"),
+      ).exp;
+      if (Number.isFinite(exp)) expiry = Math.min(expiry, exp * 1000);
+    } catch {}
+    const expiryTimer = setTimeout(
+      () => client.ws.close(4003, "Refresh session"),
+      Math.max(0, expiry - Date.now()),
+    );
+    client.ws.once("close", () => clearTimeout(expiryTimer));
+  }
   send(client, {
     type: "welcome",
     authenticated: !!auth.accountId,
@@ -767,6 +793,64 @@ async function handleMessage(client, payload) {
     return;
   }
   if (!message || typeof message.type !== "string") return;
+  if (
+    ![
+      "hello",
+      "solo",
+      "join_queue",
+      "reply",
+      "cancel_queue",
+      "turn",
+      "leave_match",
+      "ping",
+      "wallet",
+      "data",
+      "profile",
+      "support",
+      "replay",
+      "resolve",
+      "block",
+    ].includes(message.type)
+  )
+    return send(client, { type: "error", message: "Unsupported action." });
+  if (
+    message.type === "turn" &&
+    !["up", "down", "left", "right"].includes(message.direction)
+  )
+    return;
+  if (client.match && message.type === "cancel_queue") return;
+  if (
+    client.accountId &&
+    [
+      "wallet",
+      "support",
+      "profile",
+      "join_queue",
+      "data",
+      "replay",
+      "solo",
+    ].includes(message.type)
+  ) {
+    const now = Date.now(),
+      key = client.accountId;
+    const events = (activity.get(key) || []).filter((x) => now - x.at < 10000);
+    const limit = {
+      wallet: 6,
+      support: 2,
+      profile: 5,
+      join_queue: 10,
+      solo: 10,
+      replay: 8,
+      data: 25,
+    }[message.type];
+    if (events.filter((x) => x.type === message.type).length >= limit)
+      return send(client, {
+        type: "error",
+        message: "Please wait a few seconds before trying again.",
+      });
+    events.push({ type: message.type, at: now });
+    activity.set(key, events);
+  }
 
   if (message.type === "hello") {
     if (client.identityReady) return;
@@ -858,6 +942,10 @@ wss.on("connection", (ws) => {
     connected: true,
   };
   clients.add(client);
+  const helloTimer = setTimeout(() => {
+    if (!client.ready) ws.close(1008, "Handshake timeout");
+  }, 15000);
+  ws.once("close", () => clearTimeout(helloTimer));
   ws.on("pong", () => {
     client.alive = true;
   });
