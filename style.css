@@ -932,3 +932,27 @@ dialog:has(.catalog) {
     overflow-wrap: anywhere;
   }
 }
+
+@media (min-width: 851px) {
+  #dock {
+    display: none;
+  }
+  nav {
+    gap: clamp(3px, 0.7vw, 10px);
+  }
+  nav button {
+    padding: 9px clamp(6px, 0.7vw, 12px);
+  }
+  #account {
+    overflow-wrap: anywhere;
+    max-width: 230px;
+  }
+  h1 {
+    font-size: clamp(36px, 3.45vw, 47px);
+  }
+}
+@media (max-width: 850px) {
+  nav .wide {
+    display: none;
+  }
+}

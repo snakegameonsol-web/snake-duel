@@ -59,7 +59,7 @@ async function test() {
       assert(await p.evaluate(() => document.body.scrollWidth <= innerWidth));
       return p;
     }
-    const click = (p, a) => p.click('[data-a="' + a + '"]');
+    const click = (p, a) => p.click('[data-a="' + a + '"]:visible');
     const g = await open("", 390);
     await click(g, "solo");
     await click(g, "play");
@@ -71,6 +71,16 @@ async function test() {
     await click(a, "account");
     const code = await a.innerText(".passport small");
     await click(a, "close");
+    for (const p of [a, c]) {
+      await click(p, "account");
+      await click(p, "tasks");
+      await p.getByText("Weekly", { exact: true }).waitFor();
+      await click(p, "close");
+      await click(p, "account");
+      await click(p, "medals");
+      await p.getByText("✦ Legend", { exact: true }).waitFor();
+      await click(p, "close");
+    }
     await click(c, "friends");
     await c.fill("#lookup input", code);
     await c.click("#lookup button");
@@ -151,6 +161,18 @@ async function test() {
     await click(a, "account");
     await click(a, "admin");
     await a.getByText("USD 12.72", { exact: true }).waitFor();
+    for (const section of [
+      "XP & Levels",
+      "Skins",
+      "Achievements",
+      "Challenges",
+      "Rankings",
+      "Announcements",
+      "Social Reports",
+    ]) {
+      await click(a, "tab:" + section);
+      assert.equal(await a.innerText(".workspace h3:first-of-type"), section);
+    }
     await click(a, "tab:Players");
     await click(a, "player:beta");
     await a.getByText("beta@example.invalid").waitFor();
