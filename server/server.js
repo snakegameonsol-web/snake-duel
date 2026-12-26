@@ -1027,6 +1027,13 @@ async function handleMessage(client, payload) {
     !["up", "down", "left", "right"].includes(message.direction)
   )
     return;
+  if (message.type === "ping") {
+    if (client.challenge && message.echo === client.challenge) {
+      client.rtt = Date.now() - client.pingAt;
+      client.challenge = null;
+    }
+    return;
+  }
   if (client.match && message.type === "cancel_queue") return;
   if (
     client.accountId &&
@@ -1190,8 +1197,6 @@ async function handleMessage(client, payload) {
   } else if (message.type === "leave_match") {
     removeFromQueue(client);
     leaveMatch(client);
-  } else if (message.type === "ping") {
-    send(client, { type: "pong", at: Date.now() });
   }
 }
 
@@ -1208,7 +1213,7 @@ wss.on("connection", (ws, request) => {
     queued: false,
     match: null,
     playerIndex: null,
-    alive: true,
+    lastSeen: Date.now(),
     connected: true,
   };
   clients.add(client);
@@ -1217,14 +1222,15 @@ wss.on("connection", (ws, request) => {
   }, 15000);
   ws.once("close", () => clearTimeout(helloTimer));
   ws.on("pong", (payload) => {
+    client.lastSeen = Date.now();
     if (!client.challenge || payload.toString() !== client.challenge) return;
     client.challenge = null;
     client.rtt = Date.now() - client.pingAt;
-    client.alive = true;
   });
   let count = 0,
     last = Date.now();
   ws.on("message", (payload) => {
+    client.lastSeen = Date.now();
     if (Date.now() - last > 1000) {
       last = Date.now();
       count = 0;
@@ -1253,15 +1259,20 @@ wss.on("connection", (ws, request) => {
 let shuttingDown = false;
 const heartbeat = setInterval(() => {
   for (const client of clients) {
-    if (!client.alive) {
+    if (client.ws.readyState !== WebSocket.OPEN) continue;
+    if (Date.now() - client.lastSeen >= 10000) {
       client.ws.terminate();
       continue;
     }
-    client.alive = false;
+    if (client.challenge) client.rtt = Date.now() - client.pingAt;
     client.pingAt = Date.now();
     client.challenge = randomUUID();
     client.ws.ping(client.challenge);
-    send(client, { type: "online", online: clients.size });
+    send(client, {
+      type: "online",
+      online: clients.size,
+      echo: client.challenge,
+    });
   }
 }, CLIENT_HEARTBEAT_MS);
 

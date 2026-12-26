@@ -339,6 +339,10 @@ function scores(s, animate = false) {
 function receive(m) {
   if (m.online !== undefined) $("#online").textContent = m.online + " online";
   switch (m.type) {
+    case "online":
+      if (ready && ws.readyState === WebSocket.OPEN && m.echo)
+        send("ping", { echo: m.echo });
+      break;
     case "welcome":
       ready = true;
       account = m.authenticated;
