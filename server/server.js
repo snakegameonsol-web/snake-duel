@@ -283,7 +283,8 @@ const server = http.createServer((request, response) => {
         integrity,
         lastCheck,
         errors,
-        schema: "arena-v6c-development",
+        schema: "arena-v6c-live",
+        testing: live.summary(),
         storage: store.cloud ? "supabase" : "local",
         service: "snake-duel-match-server",
         queuedPlayers: waiting.length,
@@ -419,6 +420,7 @@ async function verifySupabaseToken(token) {
 }
 
 const store = require("./store");
+const live = store.beta.live;
 const sec = store.finance.security;
 const geo = require("geoip-lite");
 const queue = require("./queue")(waiting, send, createMatch);
@@ -601,6 +603,7 @@ function createMatch(first, second, amount) {
     match.scores.pop();
   }
   if (amount) store.hold(match.id, ...match.accountIds, match.mode, amount);
+  live.begin(match);
   match.food = makeFood(match);
   matches.set(match.id, match);
   players.forEach((player, index) => {
@@ -683,10 +686,17 @@ function scheduleNextTick(match) {
   match.lastTick = Date.now();
   match.tickTimer = setTimeout(() => {
     try {
+      if (match.live)
+        match.live.delay = Math.max(
+          match.live.delay,
+          Date.now() - match.lastTick - HEARTBEAT_MS,
+        );
       if (Date.now() - match.lastTick > 2000) throw Error("Server delay");
       tickMatch(match);
     } catch (err) {
       if (match.finished) throw err;
+      if (match.live)
+        live.diagnostic(err.message === "Server delay" ? "delay" : "render");
       finishMatch(match, null, {
         cancelled: true,
         reason: "Technical interruption",
@@ -882,7 +892,12 @@ function finishMatch(match, winner, options = {}) {
   recordReplayFrame(match, state);
   match.reason = options.reason || match.reason;
   match.elapsed = state.elapsedSeconds;
-  store.finish(match, winner, options.cancelled);
+  try {
+    store.finish(match, winner, options.cancelled);
+  } catch (e) {
+    if (match.live) live.diagnostic("settlement");
+    throw e;
+  }
   if (match.amount && options.forfeitIndex != null) {
     const p = match.players[options.forfeitIndex],
       now = Date.now();
@@ -970,6 +985,7 @@ function pauseMatchForDisconnect(client) {
   const match = client.match;
   if (!match || match.finished || client.playerIndex === null) return;
   const index = client.playerIndex;
+  live.drop(client);
   if (match.solo || match.bot)
     return finishMatch(match, null, {
       cancelled: !!match.bot,
@@ -1017,6 +1033,7 @@ function resumeDisconnectedPlayer(client) {
   }
 
   store.finance.audit(client.accountId, "Connection restored", match.id);
+  live.resume(match, index);
   clearTimeout(previousClient.reconnectTimer);
   suspendedPlayers.delete(client.playerId);
   match.disconnected.delete(index);
@@ -1285,6 +1302,24 @@ async function handleMessage(client, payload) {
     return;
   }
   if (!message || typeof message.type !== "string") return;
+  if (message.type === "inviteCheck" && client.ready) {
+    const now = Date.now();
+    const ok = !(client.inviteAfter > now) && live.validate(message.code);
+    client.inviteAfter = now + 750;
+    return send(client, { type: "inviteChecked", ok });
+  }
+  if (message.type === "diagnostic" && client.ready) {
+    if (
+      ["script", "resource", "offline", "socket", "result", "render"].includes(
+        message.kind,
+      ) &&
+      !(client.logAfter > Date.now())
+    ) {
+      client.logAfter = Date.now() + 2000;
+      live.diagnostic(message.kind, client);
+    }
+    return;
+  }
   if (message.type === "factor" && client.gate) {
     try {
       store.check(
@@ -1708,6 +1743,15 @@ async function handleMessage(client, payload) {
         send(client, result);
       }
     } catch (e) {
+      if (
+        message.type === "finance" &&
+        message.op === "move" &&
+        !(client.errorAfter > Date.now())
+      ) {
+        client.errorAfter = Date.now() + 5000;
+        live.diagnostic("payment", client);
+      }
+      if (e.code === "ERR_SQLITE_ERROR") live.diagnostic("storage", client);
       send(client, { type: "error", message: e.message });
     }
   } else if (message.type === "cancel_queue") {
@@ -1809,6 +1853,10 @@ wss.on("connection", (ws, request) => {
       return ws.close(1008);
     }
     handleMessage(client, payload).catch((error) => {
+      if (!(client.errorAfter > Date.now())) {
+        client.errorAfter = Date.now() + 5000;
+        live.diagnostic("request", client);
+      }
       errors++;
       console.warn("Message handling failed:", error.message);
       send(client, {
@@ -1817,7 +1865,10 @@ wss.on("connection", (ws, request) => {
       });
     });
   });
-  ws.on("error", (error) => console.warn("WebSocket error:", error.message));
+  ws.on("error", (error) => {
+    if (client.ready) live.diagnostic("socket", client);
+    console.warn("WebSocket error:", error.message);
+  });
   ws.on("close", () => {
     cancelRematch(client.rematch);
     removeFromQueue(client);
@@ -1830,6 +1881,7 @@ let shuttingDown = false;
 function recordPing(c) {
   const ms = Date.now() - c.pingAt;
   c.jitter = Math.abs(ms - (c.rtt ?? ms));
+  live.sample(c, ms);
   c.rtt = ms;
   c.measuredAt = Date.now();
   if (ms > 250 || c.jitter > 150) c.unstableUntil = Date.now() + 2500;
@@ -1890,8 +1942,21 @@ const heartbeat = setInterval(() => {
 
 store
   .initialize(SUPABASE_URL)
-  .then(() => {
+  .then(async () => {
     reconcile();
+    if (
+      ((store.cloud && process.env.ADMIN_ID) ||
+        (!store.cloud &&
+          process.env.LIVE_FIXTURE === "1" &&
+          process.env.DB_PATH === ":memory:")) &&
+      integrity === "balanced" &&
+      !live.current()
+    ) {
+      const phrase = require("node:crypto").randomBytes(32).toString("hex");
+      require("./backup").restore(store.snapshot(phrase), phrase, ":memory:");
+      live.prepare();
+      await store.pending();
+    }
     setInterval(reconcile, 60000).unref();
   })
   .then(() =>

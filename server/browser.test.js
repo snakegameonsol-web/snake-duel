@@ -19,6 +19,7 @@ async function test() {
     env: {
       ...process.env,
       PORT: "19991",
+      LIVE_FIXTURE: process.argv.includes("--live") ? "1" : "0",
       DB_PATH: ":memory:",
       ADMIN_ID: "alpha",
       SUPABASE_SECRET_KEY: "sb_secret_mock",
@@ -91,6 +92,31 @@ async function test() {
       return p;
     }
     const click = (p, a) => p.click('[data-a="' + a + '"]:visible');
+    if (process.argv.includes("--live")) {
+      const a = await open("alpha", 1200);
+      await click(a, "account");
+      await click(a, "admin");
+      await click(a, "tab:Live Testing");
+      await a.getByText("LIVE-001", { exact: true }).first().waitFor();
+      const codes = await a.evaluate(() =>
+        betaCurrent.codes.map((x) => x.value),
+      );
+      assert.equal(codes.length, 5);
+      const g = await open(null, 390);
+      await g.evaluate(() => login("signup"));
+      await g.waitForSelector("#inviteCode");
+      assert.equal(await g.evaluate(() => checkInvitation("invalid")), false);
+      await g.waitForTimeout(900);
+      assert.equal(
+        await g.evaluate((code) => checkInvitation(code), codes[0]),
+        true,
+      );
+      await g.evaluate(() => login());
+      assert.equal(await g.locator("#inviteCode").count(), 0);
+      assert.equal(errors.length, 0);
+      console.log("Live admin, five codes and mobile preflight passed");
+      return;
+    }
     if (process.argv.includes("--beta")) {
       const a = await open("alpha", 1200),
         c = await open("beta", 390);

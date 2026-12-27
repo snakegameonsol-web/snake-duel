@@ -430,6 +430,10 @@ function receive(m) {
         login("signin", "Sign in to review your private invitation.");
       ready = true;
       account = m.authenticated;
+      if (account && lostConnection) {
+        liveSignal("offline");
+        lostConnection = false;
+      }
       if (account) send("data", { compact: true });
       else if (token)
         notify("Email verification or a fresh sign-in is required.");
@@ -757,6 +761,7 @@ function login(mode = "signin", message = "", address = "") {
     ${reset ? "" : emailField}
     ${forgot ? "<p>Enter your account email to get a password reset link.</p>" : passwordField}
     ${reset || signup ? confirmField : ""}
+ ${signup ? '<label id="inviteRow" style="display:' + (inviteNeeded() ? "grid" : "none") + '">Invitation code<input id="inviteCode" maxlength="20" autocomplete="off" spellcheck="false"></label>' : ""}
     ${mode === "signin" ? '<button type="button" class="forgot" data-view="forgot">Forgot password?</button>' : ""}
     <p role="status" id="authStatus"></p>
     <button class="lime primary" value="${mode}">${labels[mode]} <span aria-hidden="true">→</span></button>
@@ -828,6 +833,19 @@ function login(mode = "signin", message = "", address = "") {
           break;
         case "signup":
           if (registrationPaused) throw Error("Game registration is paused.");
+          if (!ready || !modeState.access) {
+            status.textContent = "Waiting for the server. Try again shortly.";
+            return;
+          }
+          if (inviteNeeded()) {
+            const code = $("#inviteCode").value.trim();
+            if (!code || !(await checkInvitation(code))) {
+              status.textContent =
+                "Enter an unused invitation code for the active round or try again shortly.";
+              return;
+            }
+            sessionStorage.betaCode = code;
+          }
           result = await auth.signUp({
             email,
             password,

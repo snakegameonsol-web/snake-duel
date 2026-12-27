@@ -178,6 +178,7 @@ function refund() {
   atomic(() => {
     for (const h of all("select * from holds")) {
       release(h, "Server restart");
+      beta.live.finish({ id: h.ref, reason: "Server restart" }, null, true);
       for (const [i, id] of [h.a, h.b].entries())
         run(
           "insert into games(ref,id,mode,opponent,result,points,seat,reason) values(?,?,?,?,?,?,?,?)",
@@ -252,6 +253,7 @@ function finish(m, w, cancelled = false) {
         m.reason || null,
       ),
     );
+    beta.live.finish(m, w, cancelled);
     if (m.snakes) beta.record(m, w, cancelled);
     if (!cancelled && !m.bot) club.complete(m);
     if (h && !cancelled && w !== null) {

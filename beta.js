@@ -1,5 +1,6 @@
 "use strict";
 const betaTabs = [
+  "Live Testing",
   "Game Modes",
   "Beta Management",
   "Test Credits",
@@ -67,8 +68,14 @@ function betaOpen(section, page = 0, x = {}) {
   });
 }
 function betaReceive(m) {
+  if (m.type === "inviteChecked") {
+    inviteReply?.(m.ok);
+    return true;
+  }
   if (m.availability) {
     modeState = m.availability;
+    if ($("#inviteRow"))
+      $("#inviteRow").style.display = inviteNeeded() ? "grid" : "none";
     paintModes();
     const back = [];
     for (const [k, label] of Object.entries(modesBeta)) {
@@ -220,6 +227,33 @@ function betaClick(a, id) {
       ...x,
     });
   switch (a) {
+    case "livePage":
+      betaOpen(adminPage, +id, { number: betaCurrent.round.number });
+      break;
+    case "liveView":
+      betaOpen(adminPage, 0, { number: +id });
+      break;
+    case "liveCopy":
+      navigator.clipboard.writeText(betaCurrent.codes[+id].value).then(
+        () => notify("Code copied."),
+        () => notify("Select the code to copy it."),
+      );
+      break;
+    case "liveAction":
+      if (
+        id !== "new" ||
+        confirm("Close this round and replace its invitations?")
+      )
+        save(id, {
+          number: betaCurrent.round.number,
+          places: +fv("places"),
+          days: +fv("days"),
+          targets: [0, 1, 2].map((i) => +fv("goal" + i)),
+        });
+      break;
+    case "liveDrill":
+      save("drill", { number: betaCurrent.round.number, ref: id });
+      break;
     case "useBeta":
       sessionStorage.betaCode = fv("betaCode").trim();
       dialog.close();
@@ -411,6 +445,8 @@ function betaAdmin(m) {
     (m.page ? btn("betaPage:" + (m.page - 1), "Previous") : "") +
     (m.items?.length > 25 ? btn("betaPage:" + (m.page + 1), "Next") : "");
   switch (m.section) {
+    case "Live Testing":
+      return livePanel(m, otp);
     case "Game Modes":
       return (
         "<p>Checked modes are open. Changes affect new games only. Maintenance and global pauses take priority.</p>" +
@@ -652,7 +688,7 @@ function betaHelp() {
       "Signed-in activity, approximate country, device category and gameplay statistics help evaluate the beta. Feedback is linked to your account. Bug diagnostics are optional. Never include passwords or recovery codes.",
     FAQ: "How do I join a friend? Share a private link and select Start waiting. Why is Cash Duel locked? Check mode availability, test verification and connection quality.",
     Contact:
-      "For support or privacy requests, use Support or email snakeduel1@gmail.com.",
+      "During live tests we record connection timing, disconnections, match outcomes and error categories for enrolled players. For support or privacy requests, use Support or email snakeduel1@gmail.com.",
   })
     .map(([t, v]) => "<h3>" + t + "</h3><p>" + esc(v) + "</p>")
     .join("");
@@ -681,4 +717,248 @@ function renderReceipts(m) {
     ) +
     (m.page ? btn("receiptPage:" + (m.page - 1), "Previous") : "") +
     (m.items.length > 25 ? btn("receiptPage:" + (m.page + 1), "Next") : "");
+}
+
+let inviteReply;
+function inviteNeeded() {
+  return ["Private", "Invite Only"].includes(modeState.access);
+}
+function checkInvitation(code) {
+  return new Promise((resolve) => {
+    if (!ready || inviteReply) return resolve(false);
+    const t = setTimeout(() => inviteReply?.(false), 6000);
+    inviteReply = (ok) => {
+      clearTimeout(t);
+      inviteReply = null;
+      resolve(ok);
+    };
+    send("inviteCheck", { code });
+  });
+}
+let lostConnection = false;
+function liveSignal(kind) {
+  if (ready && ws?.readyState === 1 && account) send("diagnostic", { kind });
+}
+window.addEventListener(
+  "error",
+  (e) =>
+    liveSignal(
+      e.target !== window
+        ? "resource"
+        : busy === "result"
+          ? "result"
+          : busy === "game"
+            ? "render"
+            : "script",
+    ),
+  true,
+);
+window.addEventListener("unhandledrejection", () => liveSignal("script"));
+window.addEventListener("offline", () => (lostConnection = true));
+function livePanel(m, otp) {
+  if (m.empty) return "<p>No hosted round is available.</p>";
+  const r = m.round,
+    s = m.summary,
+    now = m.current === r.number,
+    items = m.items.slice(0, 20),
+    names = ["Cash Duel", "Free Duel", "Disconnect drills"];
+  const all = [s, ...m.prior.filter((x) => x.round !== s.round)];
+  const totals = ["credit", "free", "drills"].map((k) =>
+    all.reduce((v, x) => v + x[k], 0),
+  );
+  const card = (body) =>
+    '<div class="card" style="display:block;overflow-wrap:anywhere;margin:10px 0">' +
+    body +
+    "</div>";
+  const line = (x) =>
+    Object.entries(x)
+      .map(
+        ([k, v]) => esc(k.replace(/([A-Z])/g, " $1")) + " · " + esc(String(v)),
+      )
+      .join(" &nbsp; ");
+  const date = (t) =>
+    new Date(t).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  const player = (id) => esc(m.members.find((p) => p.id === id)?.name || id);
+  betaRows = items.flatMap((x) =>
+    x.players.map((p) => ({
+      round: r.name,
+      match: x.ref,
+      time: date(x.at),
+      mode: x.mode,
+      status: x.status,
+      winner: x.players[x.winner]?.id || "",
+      reason: x.reason,
+      delay: x.delay,
+      alert: x.issue,
+      drill: !!x.drill,
+      ...p,
+      ledger: JSON.stringify(x.lines || []),
+    })),
+  );
+  return (
+    "<h3>" +
+    r.name +
+    "</h3>" +
+    date(r.start) +
+    " – " +
+    date(r.ended || r.end) +
+    card(
+      line(s) +
+        "<p>" +
+        s.registered +
+        " / " +
+        r.places +
+        " admitted · " +
+        m.members.map((p) => player(p.id)).join(", ") +
+        "</p>" +
+        names
+          .map(
+            (name, i) =>
+              name +
+              " · " +
+              [s.credit, s.free, s.drills][i] +
+              " / " +
+              r.targets[i],
+          )
+          .join("<br>"),
+    ) +
+    card(
+      "Baseline · " +
+        r.baseline.users +
+        " players · " +
+        r.baseline.receipts +
+        " receipts<br>" +
+        r.baseline.balances
+          .map((x) => x.c + " " + (x.total / 100).toFixed(2))
+          .join(" · "),
+    ) +
+    (now
+      ? card(
+          "All rounds · Cash " +
+            totals[0] +
+            " / 500 · Free " +
+            totals[1] +
+            " / 100 · Drills " +
+            totals[2] +
+            " / 20",
+        )
+      : "") +
+    btn("liveView:" + m.current, "Refresh current round") +
+    (now
+      ? card(
+          "<h3>Private invitations</h3>Share one code per new player. Each code works once." +
+            m.codes
+              .map(
+                (x, i) =>
+                  "<p>" +
+                  (x.users.length
+                    ? "Used by " + player(x.users[0])
+                    : x.disabled
+                      ? "Disabled"
+                      : '<code style="user-select:all">' +
+                        esc(x.value) +
+                        "</code> " +
+                        btn("liveCopy:" + i, "Copy")) +
+                  "</p>",
+              )
+              .join(""),
+        ) +
+        card(
+          otp +
+            "<p>Pausing stops new admissions and tracking for new matches. Existing players can keep playing.</p>" +
+            btn(
+              "liveAction:" + (r.paused ? "resume" : "pause"),
+              r.paused ? "Resume" : "Pause",
+            ) +
+            names
+              .map((n, i) => finField("goal" + i, n, r.targets[i], "number"))
+              .join("") +
+            btn("liveAction:targets", "Update targets") +
+            fsSelect(
+              "places",
+              "Next round size",
+              ["5", "10", "20", "50"],
+              "5",
+            ) +
+            finField("days", "Days", 7, "number") +
+            (s.status !== "Active"
+              ? btn("liveAction:new", "Start next round")
+              : ""),
+        )
+      : "") +
+    "<h3>Previous rounds</h3>" +
+    m.prior
+      .map((x, i) =>
+        card(line(x) + btn("liveView:" + (m.current - i - 1), "Review")),
+      )
+      .join("") +
+    "<h3>Recent diagnostics</h3>" +
+    (m.errors
+      .map((x) =>
+        card(
+          date(x.at) +
+            " · " +
+            esc(x.kind) +
+            " × " +
+            x.count +
+            " " +
+            esc(x.ref || ""),
+        ),
+      )
+      .join("") || "No events recorded.") +
+    "<h3>Match details</h3>Latency, offline time and server delay in ms. Ledger amounts in minor units." +
+    (items.length
+      ? btn("betaCSV", "Export this page")
+      : "Waiting for matches.") +
+    items
+      .map((x) =>
+        card(
+          date(x.at) +
+            " · " +
+            esc(x.mode) +
+            " · " +
+            esc(x.ref) +
+            "<br>" +
+            esc(x.status) +
+            " · " +
+            esc(x.reason) +
+            " · Delay " +
+            x.delay +
+            (x.issue ? " · REVIEW SETTLEMENT" : "") +
+            x.players
+              .map(
+                (p, i) =>
+                  "<p>" +
+                  player(p.id) +
+                  (x.winner === i ? " · Winner" : "") +
+                  "<br>" +
+                  line({
+                    start: p.start,
+                    mean: p.mean,
+                    max: p.max,
+                    drops: p.drops,
+                    returns: p.returns,
+                    offline: p.offline,
+                  }) +
+                  "</p>",
+              )
+              .join("") +
+            (x.lines || [])
+              .map((y) => player(y.id) + " · " + esc(y.kind) + " " + y.amount)
+              .join("<br>") +
+            (now &&
+            !x.private &&
+            x.players.length === 2 &&
+            x.players.some((p) => p.drops)
+              ? btn(
+                  "liveDrill:" + x.ref,
+                  x.drill ? "Unmark drill" : "Mark as drill",
+                )
+              : ""),
+        ),
+      )
+      .join("") +
+    (m.page ? btn("livePage:" + (m.page - 1), "Previous") : "") +
+    (m.items.length > 20 ? btn("livePage:" + (m.page + 1), "Next") : "")
+  );
 }

@@ -2,6 +2,7 @@
 const { randomUUID, randomBytes } = require("node:crypto");
 module.exports = ({
   finance: f,
+  run,
   post,
   all,
   atomic,
@@ -13,6 +14,15 @@ module.exports = ({
   club,
 }) => {
   const { get, put, audit } = f;
+  const live = require("./live")({
+    finance: f,
+    all,
+    run,
+    atomic,
+    check,
+    admin,
+    user,
+  });
   const cfg = () => ({
     access: "Open Beta",
     capacity: 0,
@@ -38,7 +48,10 @@ module.exports = ({
   const number = (n, max = 100000000) =>
     Number.isSafeInteger(n) && n >= 0 && n <= max;
   const count = () =>
-    all("select count(*) n from community where slot='6:member'")[0].n;
+    all(
+      "select count(*) n from community where slot='6:member' and json_extract(body,'$.round')=?",
+      cfg().round,
+    )[0].n;
   function availability() {
     const c = f.controls(),
       p = cfg(),
@@ -106,6 +119,10 @@ module.exports = ({
         invite = get("!", key);
       if (!admin(id)) {
         check(
+          live.current()?.round !== p.round || live.active(),
+          "Testing admissions are closed.",
+        );
+        check(
           !f.controls().signup && p.access !== "Maintenance",
           "Registration is paused.",
         );
@@ -138,6 +155,7 @@ module.exports = ({
     });
   }
   function handle(client, m) {
+    if (m.section === "Live Testing") return live.dashboard(client, m);
     const id = client.accountId,
       section = m.section,
       page = number(m.page, 100000) ? m.page : 0,
@@ -164,6 +182,10 @@ module.exports = ({
         id,
         text,
         at: Date.now(),
+        liveRound:
+          live.active()?.round === get(id, "member")?.round
+            ? get(id, "member")?.round
+            : null,
         ref: randomUUID(),
         match: String(m.match || "").slice(0, 50),
       };
@@ -210,6 +232,12 @@ module.exports = ({
           }
           case "save":
             check(
+              !live.current() ||
+                (m.access === "Invite Only" &&
+                  m.capacity === live.current().places),
+              "Manage invitation access in Live Testing.",
+            );
+            check(
               ["Private", "Invite Only", "Open Beta", "Maintenance"].includes(
                 m.access,
               ) &&
@@ -229,9 +257,11 @@ module.exports = ({
             });
             break;
           case "round":
+            check(!live.current(), "Use Live Testing to manage rounds.");
             put("!", "beta", { ...p, round: p.round + 1 });
             break;
           case "invite": {
+            check(!live.current(), "Use the current round invitations.");
             check(
               number(m.max, 1000) && m.max && number(m.days, 365) && m.days,
             );
@@ -624,6 +654,7 @@ module.exports = ({
     ];
   }
   return {
+    live,
     admit,
     handle,
     track,
