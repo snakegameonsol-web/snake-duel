@@ -10,6 +10,7 @@ if not exist "server.js" goto missing
 if not exist "package.json" goto missing
 if not exist "package-lock.json" goto missing
 node -e "if(require('./package.json').name!=='snake-duel-match-server')process.exit(1); require('node:sqlite')" --no-warnings || goto invalid
+for %%M in (otpauth geoip-lite qrcode) do if not exist "node_modules\%%M\package.json" goto install
 if not exist "node_modules\ws\package.json" goto install
 if exist "node_modules\@supabase\supabase-js\dist\umd\supabase.js" goto run
 :install

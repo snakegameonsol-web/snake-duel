@@ -61,6 +61,18 @@ const club = require("./community")({
   atomic,
   log,
 });
+const finance = require("./finance")({
+  all,
+  run,
+  check,
+  user,
+  admin,
+  settings,
+  log,
+  atomic,
+  post,
+  club,
+});
 function register(id, name) {
   run("insert or ignore into users(id,name) values(?,?)", id, name);
   club.identify(id);
@@ -78,13 +90,25 @@ function post(id, c, n, kind, ref = "") {
     c,
   )[0].total;
   check(total + n >= 0, "Insufficient test balance.");
-  run(
-    "insert into ledger(id,currency,amount,kind,ref) values(?,?,?,?,?)",
+  const rid = Number(
+    run(
+      "insert into ledger(id,currency,amount,kind,ref) values(?,?,?,?,?)",
+      id,
+      c,
+      n,
+      kind,
+      ref,
+    ).lastInsertRowid,
+  );
+  finance.journal(
+    rid,
     id,
     c,
     n,
     kind,
     ref,
+    total,
+    all("select at from ledger where rowid=?", rid)[0].at,
   );
 }
 function log(id, event, detail = "") {
@@ -103,7 +127,7 @@ function settings() {
     all("select * from settings")[0] || {
       fee: 6,
       minimum: 300,
-      entry: 1,
+      entry: 100,
       maximum: 100000000,
       maintenance: 0,
     }
@@ -123,7 +147,10 @@ function hold(ref, a, b, c, n) {
         .length,
       "Entry already reserved.",
     );
-    for (const id of [a, b]) post(id, c, -n, "Entry", ref);
+    for (const id of [a, b]) {
+      finance.started(id);
+      post(id, c, -n, "Entry", ref);
+    }
     run("insert into holds values(?,?,?,?,?)", ref, a, b, c, n);
   });
 }
@@ -155,7 +182,10 @@ async function initialize(url) {
     replica = require("./replica")(db, url, process.env.SUPABASE_SECRET_KEY);
     await replica.load();
   }
-  atomic(() => club.bootstrap());
+  atomic(() => {
+    club.bootstrap();
+    finance.bootstrap();
+  });
   refund();
   await replica?.wait();
 }
@@ -174,6 +204,7 @@ function finish(m, w, cancelled = false) {
         "Entry unavailable or already settled.",
       );
     check(cancelled || w === 0 || w === 1 || w === null);
+    if (h && m.foodLog) finance.put("!", "food:" + m.id, m.foodLog);
     if (h && cancelled) release(h, "Refund");
     else if (h) {
       const fee = w === null ? 2 * h.n : 2 * h.n - prize(h.n, m.fee ?? 6);
@@ -230,6 +261,7 @@ function data(id) {
   return {
     type: "data",
     profile,
+    finance: finance.data(id),
     club: club.summary(id),
     settings: settings(),
     balances: all(
@@ -385,7 +417,8 @@ function action(id, m) {
           fee >= 0 &&
           fee <= 100 &&
           minimum >= 300 &&
-          entry > 0 &&
+          entry >= 100 &&
+          entry <= finance.data(id).cap &&
           maximum >= Math.max(minimum, entry) &&
           maximum <= 100000000 &&
           typeof maintenance === "boolean",
@@ -490,6 +523,8 @@ function action(id, m) {
   return data(id);
 }
 module.exports = {
+  finance,
+  snapshot: (phrase) => require("./backup").snapshot(db, phrase),
   club,
   admin,
   log,

@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test store.test.js",
+    "test": "node --test store.test.js community.test.js finance.test.js replica.test.js",
     "browser": "node browser.test.js"
   },
   "engines": {
@@ -14,6 +14,9 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",
+    "geoip-lite": "^1.4.10",
+    "otpauth": "^9.6.0",
+    "qrcode": "^1.5.4",
     "ws": "^8.23.4"
   },
   "devDependencies": {

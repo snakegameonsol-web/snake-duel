@@ -956,3 +956,21 @@ dialog:has(.catalog) {
     display: none;
   }
 }
+.frow,
+#codes,
+#setupSecret {
+  overflow-wrap: anywhere;
+  padding: 12px;
+  margin: 10px 0;
+  background: #18243a;
+  border-radius: 12px;
+  line-height: 1.55;
+}
+.frow p {
+  margin: 4px 0;
+}
+#codes,
+#setupSecret {
+  font: 16px/1.7 monospace;
+  user-select: all;
+}

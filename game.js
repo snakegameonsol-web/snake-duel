@@ -291,7 +291,16 @@ function cash() {
   panel.innerHTML =
     "<small>TEST CREDITS ONLY</small><h2>Cash Duel</h2><p>" +
     balance() +
+    "</p><p>Entry " +
+    money(data.settings.entry) +
+    "–" +
+    money(Math.min(data.settings.maximum, data.finance.cap)) +
+    " · Ping ≤ 250 ms · " +
+    esc(data.finance.kyc.status) +
     "</p>" +
+    (data.finance.kyc.status === "Verified"
+      ? ""
+      : btn("fin:Identity", "Verify test profile")) +
     currency +
     amount +
     '<div class="card">' +
@@ -338,6 +347,7 @@ function scores(s, animate = false) {
   paint(s, animate);
 }
 function receive(m) {
+  if (finReceive(m)) return;
   if (m.online !== undefined) $("#online").textContent = m.online + " online";
   switch (m.type) {
     case "online":
@@ -500,7 +510,13 @@ function connect() {
   );
   const socket = ws;
   ws.onopen = () =>
-    socket.send(JSON.stringify({ type: "hello", accessToken: token }));
+    socket.send(
+      JSON.stringify({
+        type: "hello",
+        device: (localStorage.duelDevice ||= crypto.randomUUID()),
+        accessToken: token,
+      }),
+    );
   ws.onmessage = (e) => {
     if (socket === ws) receive(JSON.parse(e.data));
   };
@@ -741,20 +757,7 @@ const entry = (x) =>
   " " +
   money(x.amount);
 function wallet() {
-  modal(
-    "Wallet",
-    "<small>SIMULATION ONLY</small><p>No real payments or cash value. Minimum deposit or withdrawal is " +
-      money(data.settings.minimum) +
-      ' per currency.</p><div id="balances">' +
-      balance() +
-      "</div>" +
-      currency +
-      amount +
-      btn("Deposit", "Test deposit", "lime") +
-      btn("Withdraw", "Test withdrawal") +
-      "<h3>Recent transactions</h3>" +
-      lines(data.transactions, entry),
-  );
+  walletUI();
 }
 function profile() {
   const count = (r) => data.stats.find((x) => x.result === r)?.count || 0,
@@ -763,6 +766,7 @@ function profile() {
   modal(
     "Profile",
     playerCard(data.club, data.profile.name, data.club.code) +
+      btn("fin:Security", "Security center") +
       btn("person:" + data.club.code, "Public profile") +
       btn("medals", "Achievements") +
       btn("tasks", "Challenges") +
@@ -921,12 +925,14 @@ function admin() {
     "Rankings",
     "Announcements",
     "Social Reports",
+    ...finTabs,
     "Settings",
   ];
   const stats = a.summary;
   const metric = (name, n) => `<div>${name}<strong>${n}</strong></div>`;
   const special = {
     ...clubAdmin(a),
+    ...financePanels(),
     Dashboard: `<div class="metrics">${metric("Players", stats.players) + metric("Matches", stats.matches) + metric("Open tickets", stats.open) + metric("Suspended", stats.suspended) + metric("Refunds", stats.refunds) + metric("Transactions", stats.transactions)}</div><h3>Test revenue</h3><span>${a.revenue.map((x) => x.currency + " " + money(x.total)).join(" · ") || "0.00"}</span><h3>Server</h3><p>${cfg.maintenance ? "New games paused" : "Accepting games"} · ${cfg.fee}% commission</p>${btn("tab:Live Matches", "View live matches")}`,
     "Live Matches":
       '<p id="liveStats">Connecting…</p><canvas width="750" height="750" id="monitor" hidden></canvas><div id="liveList"></div>',
@@ -953,7 +959,7 @@ function admin() {
     Settings: `<p>Changes close pending offers. Active games keep their terms.</p><form id="config">${[
       ["fee", "Commission (%)", 0, 100, 1],
       ["minimum", "Minimum deposit / withdrawal", 3, 1000000, 100],
-      ["entry", "Minimum entry", 0.01, 1000000, 100],
+      ["entry", "Minimum entry", 1, 1000000, 100],
       ["maximum", "Maximum per operation", 3, 1000000, 100],
     ]
       .map(
@@ -1031,6 +1037,7 @@ document.addEventListener("click", async (e) => {
     !["cancel", "accept", "reject", "leave"].includes(a)
   )
     return notify("Finish your game or cancel matchmaking first.");
+  if (finClick(a, id)) return;
   if (clubClick(a, id)) return;
   if (pages[a]) return modal(el.textContent, "<p>" + pages[a] + "</p>");
   if (
@@ -1128,19 +1135,6 @@ document.addEventListener("click", async (e) => {
     case "wallet":
       wallet();
       send("data");
-      break;
-    case "Deposit":
-    case "Withdraw":
-      if (!ready) return notify("Waiting for connection.");
-      document
-        .querySelectorAll('[data-a="Deposit"],[data-a="Withdraw"]')
-        .forEach((b) => (b.disabled = true));
-      send("wallet", {
-        requestId: crypto.randomUUID(),
-        currency: $("#currency").value,
-        kind: a,
-        amount: Math.round(+$("#amount").value * 100),
-      });
       break;
     case "account":
       profile();

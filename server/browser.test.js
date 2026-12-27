@@ -25,10 +25,16 @@ async function test() {
       SUPABASE_URL: "http://127.0.0.1:19992",
       SUPABASE_PUBLISHABLE_KEY: "mock",
     },
-    stdio: "inherit",
+    stdio: ["ignore", "pipe", "inherit"],
   });
   let b;
   try {
+    await Promise.race([
+      new Promise((r) => child.stdout.once("data", r)),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(Error("Startup timeout")), 10000).unref(),
+      ),
+    ]);
     b = await chromium.launch({ channel: "chrome" });
     const errors = [];
     async function open(id, width) {
@@ -49,6 +55,16 @@ async function test() {
           }),
         );
       await p.goto("http://127.0.0.1:19991/");
+      if (id === "alpha") {
+        const secret = await p.textContent("#setupSecret");
+        await p.fill(
+          "#otp",
+          new (require("otpauth").TOTP)({ secret }).generate(),
+        );
+        await p.click("[data-a=confirmOTP]");
+        await p.waitForSelector("#codes");
+        await click(p, "close");
+      }
       await p.waitForFunction(() =>
         document.querySelector("#online").textContent.includes("online"),
       );
@@ -107,8 +123,14 @@ async function test() {
     );
     for (const p of [a, c]) {
       await click(p, "wallet");
+      await click(p, "fin:Identity");
+      await click(p, "simulate");
+      await p.waitForSelector("#verified");
+      await click(p, "fin:Overview");
       await p.fill("#amount", "50");
       await click(p, "Deposit");
+      await p.click('[data-a^="moveProcessing"]');
+      await p.click('[data-a^="moveCompleted"]');
       await p.getByText(/USD 50.00 ·/).waitFor();
       await click(p, "close");
       await click(p, "cash");
@@ -197,6 +219,13 @@ async function test() {
     await click(c, "ticket");
     await click(a, "account");
     await click(a, "admin");
+    for (const page of await a.evaluate(() => finTabs)) {
+      await click(a, "tab:" + page);
+      assert.equal(
+        await a.innerText("#admin .workspace h3:first-of-type"),
+        page,
+      );
+    }
     await click(a, "tab:Disputes");
     await a.locator('[data-a^="respond:"]').first().click();
     await a.fill("#response", "Reviewed");

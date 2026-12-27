@@ -38,7 +38,7 @@ auth.listen(19987, "127.0.0.1", async () => {
     ]);
     await Promise.all(
       Array.from(
-        { length: 100 },
+        { length: 140 },
         (_, i) =>
           new Promise((resolve, reject) => {
             const ws = new WS("ws://127.0.0.1:19988/ws");
@@ -71,8 +71,8 @@ auth.listen(19987, "127.0.0.1", async () => {
           }),
       ),
     );
-    assert.equal(matches.size, 50);
-    assert.equal(peak, 50 * 2);
+    assert.equal(matches.size, 70);
+    assert.equal(peak, 70 * 2);
     assert.equal(active, 0);
     assert([...matches.values()].every((x) => x === 2));
     console.log({

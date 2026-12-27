@@ -97,6 +97,7 @@ module.exports = function (waiting, send, createMatch) {
           ? m.room
           : "";
       c.n = c.mode === "Free" ? 0 : m.amount;
+      if (c.mode !== "Free") store.finance.canPlay(c, c.mode, c.n);
       if (c.mode !== "Free")
         store.check(
           Number.isInteger(c.n) &&

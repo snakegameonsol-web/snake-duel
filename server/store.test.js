@@ -143,7 +143,7 @@ test("Ticket ownership, replies and administrator controls", () => {
     type: "configure",
     minimum: 400,
     maximum: 5000,
-    entry: 5,
+    entry: 100,
     fee: 8,
     maintenance: true,
   };

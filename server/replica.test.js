@@ -75,11 +75,19 @@ test(
         kind: "Deposit",
       });
     }
+    store.finance.operate(
+      { accountId: "a", country: "GB" },
+      { op: "identity", age: 22, country: "GB", result: "Verified" },
+    );
     store.hold("first", "a", "b", "USD", 600);
     await store.pending();
     const code = store.club.identify("a");
     assert.equal(store.club.summary("a").xp, 14);
     const restored = await boot();
+    assert.equal(restored.finance.kyc("a").status, "Verified");
+    assert.ok(
+      restored.finance.overview().every((x) => !x.difference && !x.broken),
+    );
     assert.equal(restored.club.summary("a").xp, 14);
     assert.equal(restored.club.identify("a"), code);
     for (const id of ["a", "b"]) {
