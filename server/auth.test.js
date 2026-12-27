@@ -9,10 +9,11 @@ const assert = require("node:assert/strict");
       SNAKE_LOCAL: "1",
       DB_PATH: ":memory:",
     },
-    stdio: "inherit",
+    stdio: ["ignore", "pipe", "inherit"],
   });
   let b;
   try {
+    await new Promise((r) => child.stdout.once("data", r));
     b = await chromium.launch({ channel: "chrome" });
     const p = await b.newPage({
       viewport: { width: 390, height: 760 },
@@ -88,6 +89,23 @@ updateUser(){calls.push('updated');return {}}
     await p.click("[data-a=solo]");
     await p.click("[data-a=play]");
     await p.waitForSelector("#pad");
+    for (const [width, height] of [
+      [375, 812],
+      [360, 800],
+      [812, 375],
+      [760, 360],
+      [390, 760],
+    ]) {
+      await p.setViewportSize({ width, height });
+      const rect = await p.locator(".board").boundingBox();
+      const pad = await p.locator("#pad").boundingBox();
+      assert.ok(
+        rect.x + rect.width <= pad.x + 1 ||
+          rect.y + rect.height <= pad.y + 1 ||
+          pad.x + pad.width <= rect.x + 1,
+        JSON.stringify({ rect, pad }),
+      );
+    }
     await p.waitForSelector("#overlay", { state: "hidden" });
     for (const dir of ["up", "left", "down", "right"]) {
       const key = p.locator('[data-direction="' + dir + '"]');

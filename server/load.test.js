@@ -2,6 +2,7 @@ const { spawn } = require("node:child_process");
 const http = require("node:http"),
   WS = require("ws"),
   assert = require("node:assert/strict");
+const count = Number(process.argv[2] || 140);
 const auth = http.createServer((q, r) =>
   r.end(
     JSON.stringify({
@@ -15,6 +16,7 @@ auth.listen(19987, "127.0.0.1", async () => {
     env: {
       ...process.env,
       PORT: "19988",
+      LOAD_TEST: "yes",
       SNAKE_LOCAL: "1",
       DB_PATH: ":memory:",
       SUPABASE_URL: "http://127.0.0.1:19987",
@@ -22,7 +24,18 @@ auth.listen(19987, "127.0.0.1", async () => {
       RENDER: "false",
       ARENA_CLOUD: "0",
     },
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["ignore", "pipe", "inherit", "ipc"],
+  });
+  let peakMemory = 0,
+    cpu = 0,
+    p95 = 0,
+    errors = 0;
+  const latency = [];
+  child.on("message", (m) => {
+    peakMemory = Math.max(peakMemory, m.memoryMB);
+    cpu = m.cpuSeconds;
+    p95 = m.loopP95ms;
+    errors = m.errors;
   });
   const sockets = [],
     matches = new Map();
@@ -38,14 +51,14 @@ auth.listen(19987, "127.0.0.1", async () => {
     ]);
     await Promise.all(
       Array.from(
-        { length: 140 },
+        { length: count },
         (_, i) =>
           new Promise((resolve, reject) => {
             const ws = new WS("ws://127.0.0.1:19988/ws");
             sockets.push(ws);
             const timer = setTimeout(
               () => reject(Error("Timeout " + i)),
-              25000,
+              60000,
             );
             timer.unref();
             const send = (o) => ws.send(JSON.stringify(o));
@@ -55,6 +68,8 @@ auth.listen(19987, "127.0.0.1", async () => {
             );
             ws.on("message", (raw) => {
               const m = JSON.parse(raw);
+              if (m.type === "online" && Number.isFinite(m.ping))
+                latency.push(m.ping);
               if (m.type === "welcome")
                 send({ type: "join_queue", mode: "Free" });
               if (m.type === "match_found")
@@ -71,12 +86,17 @@ auth.listen(19987, "127.0.0.1", async () => {
           }),
       ),
     );
-    assert.equal(matches.size, 70);
-    assert.equal(peak, 70 * 2);
+    assert.equal(matches.size, count / 2);
+    assert.equal(peak, count);
     assert.equal(active, 0);
     assert([...matches.values()].every((x) => x === 2));
     console.log({
       clients: sockets.length,
+      peakMemory,
+      cpu,
+      p95,
+      errors,
+      ping95: latency.sort((a, b) => a - b)[Math.floor(latency.length * 0.95)],
       peakMatches: peak / 2,
       completed: matches.size,
       frames,

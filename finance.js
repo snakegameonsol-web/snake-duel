@@ -1,5 +1,14 @@
 "use strict";
 const finTabs = [
+  "System Health",
+  "Security Center",
+  "Suspicious Players",
+  "Connection Logs",
+  "Live Transactions",
+  "Match Review",
+  "Server Performance",
+  "Backup Management",
+  "Emergency Controls",
   "Financial Dashboard",
   "Deposits",
   "Withdrawals",
@@ -14,7 +23,7 @@ const finTabs = [
 ];
 const fv = (id) => $("#" + id)?.value,
   fc = (id) => Math.round(Number(fv(id)) * 100),
-  fsend = (op, x = {}) => send("finance", { op, ...x });
+  fsend = (op, x = {}) => send("finance", { op, code: fv("adminOTP"), ...x });
 const finField = (id, label, value = "", type = "text") =>
   "<label>" +
   label +
@@ -79,6 +88,11 @@ function finReceive(m) {
       );
     return true;
   }
+  if (m.type === "pulse") {
+    if (data?.finance.manager && dialog.open && $("#pulse"))
+      $("#pulse").innerHTML = pulseHTML(m);
+    return true;
+  }
   if (m.type === "factor") {
     modal(
       "Two-step verification",
@@ -113,13 +127,24 @@ function finReceive(m) {
     const x = pendingChange;
     pendingChange = null;
     if (x)
-      auth.updateUser(x).then(({ error }) => {
-        if (!error) dialog.close();
-        notify(
-          error?.message ||
-            "Request accepted. Check your email for confirmation.",
-        );
-      });
+      auth
+        .getUser()
+        .then(({ data: userData, error }) =>
+          error || userData?.user?.id !== data?.profile.id
+            ? {
+                error: {
+                  message: "Sign in again before updating this account.",
+                },
+              }
+            : auth.updateUser(x),
+        )
+        .then(({ error }) => {
+          if (!error) dialog.close();
+          notify(
+            error?.message ||
+              "Request accepted. Check your email for confirmation.",
+          );
+        });
     return true;
   }
   if (m.type === "backup") {
@@ -127,6 +152,7 @@ function finReceive(m) {
       Uint8Array.from(atob(m.body), (c) => c.charCodeAt(0)),
       "duel-" + Date.now() + ".enc",
     );
+    send("data");
     return true;
   }
   if (m.type === "error") pendingChange = null;
@@ -276,7 +302,13 @@ function walletUI() {
       "</h3>" +
       (!s.enrolled
         ? btn("enableOTP", "Set up authenticator", "lime")
-        : finField("fresh", "Fresh authenticator code") +
+        : finField(
+            "fresh",
+            "Fresh authenticator code or recovery code for phone replacement",
+          ) +
+          btn("replace", "Replace authenticator") +
+          btn("codes", "Renew recovery codes") +
+          "<p>Lost phone? Use a spare recovery code to replace it. Keep your current app until verification succeeds.</p>" +
           finField("newPass", "New password", "", "password") +
           btn("changePass", "Change password") +
           finField("newEmail", "New email", "", "email") +
@@ -346,6 +378,62 @@ function financePanels() {
     .join("");
   let h = "";
   switch (adminPage) {
+    case "Emergency Controls":
+      h = stopPanel(m.controls);
+      break;
+    case "System Health":
+    case "Server Performance":
+    case "Live Transactions":
+      h = '<div id="pulse">' + pulseHTML(m) + "</div>";
+      break;
+    case "Security Center":
+      h = frows(m.accounts, (x) =>
+        esc(
+          x.name +
+            " · " +
+            (x.enrolled ? "Authenticator enabled" : "No authenticator") +
+            " · " +
+            x.identity.status,
+        ),
+      );
+      break;
+    case "Suspicious Players":
+    case "Connection Logs":
+      h =
+        "<p>Review evidence before taking action.</p>" +
+        frows(
+          m.audit.filter((x) =>
+            x.action.startsWith(
+              adminPage === "Connection Logs" ? "Connection" : "Risk",
+            ),
+          ),
+          (x) =>
+            esc(
+              fdate(x.at) + " · " + x.id + " · " + x.action + " · " + x.detail,
+            ),
+        );
+      break;
+    case "Match Review":
+      h = frows(
+        data.admin.matches.filter((x) => x.seat === 0),
+        (x) =>
+          esc(
+            x.at +
+              " UTC · " +
+              x.ref +
+              " · " +
+              x.id +
+              " vs " +
+              x.opponent +
+              " · " +
+              x.mode +
+              " · " +
+              x.result +
+              " · " +
+              (x.reason || ""),
+          ) + btn("reviewReplay:" + x.ref, "Watch replay"),
+      );
+      break;
     case "Deposits":
     case "Withdrawals":
       h = frows(
@@ -444,7 +532,21 @@ function financePanels() {
           h;
       if (adminPage === "Financial Reports")
         h += btn("reportCSV", "Export totals");
-      if (adminPage === "Financial Dashboard")
+      if (adminPage === "Backup Management")
+        h =
+          "<p>" +
+          (m.backup
+            ? (m.backup.ok
+                ? "Verified export · " + m.backup.count + " receipts"
+                : "Export failed") +
+              " · " +
+              fdate(m.backup.at)
+            : "No verified manual export yet.") +
+          "</p><p>Keep your encrypted file and password separately. This verifies recovery before download.</p>";
+      if (
+        adminPage === "Financial Dashboard" ||
+        adminPage === "Backup Management"
+      )
         h +=
           "<h3>Encrypted backup</h3>" +
           finField(
@@ -456,6 +558,16 @@ function financePanels() {
           finField("fresh", "Fresh authenticator code") +
           btn("backup", "Download backup");
   }
+  if (
+    [
+      "Reconciliation",
+      "Withdrawals",
+      "Deposits",
+      "Payment Settings",
+      "Country Restrictions",
+    ].includes(adminPage)
+  )
+    h = finField("adminOTP", "Fresh authenticator code") + h;
   return { [adminPage]: h };
 }
 function finClick(a, id) {
@@ -467,6 +579,19 @@ function finClick(a, id) {
     return true;
   }
   switch (a) {
+    case "reviewReplay":
+      send("replay", { ref: id, review: true });
+      break;
+    case "stopSave":
+      if (confirm("Apply these service restrictions?"))
+        fsend("emergency", {
+          ...Object.fromEntries(
+            Object.keys(stopLabels).map((k) => [k, $("#stop" + k).checked]),
+          ),
+          notice: fv("stopNotice"),
+          code: fv("stopCode"),
+        });
+      break;
     case "wallet":
       finPage = "Overview";
       return false;
@@ -474,7 +599,13 @@ function finClick(a, id) {
       finPage = id;
       walletUI();
       break;
+    case "replace":
+    case "codes":
+      if (confirm("Replace your current codes? Save the new codes offline."))
+        fsend(a, { code: fv("fresh") });
+      break;
     case "confirmOTP":
+      if (!fv("otp")) return true;
       if (ready) fsend("enroll", { code: fv("otp") });
       else ws.send(JSON.stringify({ type: "factor", code: fv("otp") }));
       break;
@@ -594,4 +725,107 @@ function finClick(a, id) {
       return false;
   }
   return true;
+}
+
+function detailPanel(x) {
+  if (!x) return "";
+  return (
+    "<p>" +
+    esc(
+      "Last login · " +
+        (x.last ? fdate(x.last.at) + " · " + x.last.country : "Unknown") +
+        " · MFA " +
+        (x.enrolled ? "on" : "off") +
+        " · Reports " +
+        x.reports +
+        " · Disconnects " +
+        x.disconnects +
+        " · Cancelled or refunded " +
+        x.cancellations +
+        " · " +
+        (x.blocked
+          ? "Suspended"
+          : x.until > Date.now()
+            ? "Break until " + fdate(x.until)
+            : "Active"),
+    ) +
+    "</p>" +
+    x.totals
+      .map(
+        (w) =>
+          "<p>" +
+          esc(
+            w.c +
+              " · Deposited " +
+              money(w.deposits) +
+              " · Withdrawn " +
+              money(w.withdrawals) +
+              " · Net play " +
+              money(w.net),
+          ) +
+          "</p>",
+      )
+      .join("")
+  );
+}
+function pulseHTML(m) {
+  if (adminPage === "Live Transactions")
+    return frows(m.receipts, (x) =>
+      esc(
+        "#" +
+          x.receipt +
+          " · " +
+          x.at +
+          " UTC · " +
+          x.id +
+          " · " +
+          x.kind +
+          " · " +
+          x.currency +
+          " " +
+          money(x.amount),
+      ),
+    );
+  return frows(
+    Object.entries(m.metrics || {}).filter(
+      ([key]) =>
+        ["memoryMB", "cpuSeconds", "loopP95ms", "uptimeSeconds"].includes(
+          key,
+        ) ===
+        (adminPage === "Server Performance"),
+    ),
+    ([k, v]) => esc(k + " · " + (k === "lastCheck" ? fdate(v) : v)),
+  );
+}
+setInterval(() => {
+  if (dialog.open && document.querySelector("#pulse") && ready && data?.admin)
+    fsend("pulse");
+}, 3000);
+const stopLabels = {
+  deposit: "Deposits",
+  withdraw: "Withdrawals",
+  paid: "Credit duels",
+  signup: "Game registration",
+  free: "Free duels",
+  all: "All new games",
+};
+function stopPanel(c) {
+  return (
+    "<p>Checked services are paused. Active matches keep their terms. Players can cancel pending requests.</p>" +
+    Object.entries(stopLabels)
+      .map(
+        ([k, label]) =>
+          '<label><input type="checkbox" id="stop' +
+          k +
+          '" ' +
+          (c[k] ? "checked" : "") +
+          "> " +
+          label +
+          "</label>",
+      )
+      .join("") +
+    finField("stopNotice", "Public maintenance message", c.notice || "") +
+    finField("stopCode", "Fresh authenticator code") +
+    btn("stopSave", "Apply controls", "lime")
+  );
 }

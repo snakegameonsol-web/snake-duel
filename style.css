@@ -974,3 +974,29 @@ dialog:has(.catalog) {
   font: 16px/1.7 monospace;
   user-select: all;
 }
+
+@media (max-width: 850px), (any-pointer: coarse) {
+  body.playing #pad:not([hidden]) {
+    opacity: var(--pad-opacity);
+    grid-template-columns: repeat(3, min(var(--pad-size), 24vw));
+    touch-action: none;
+  }
+  body.playing #pad button {
+    height: min(var(--pad-size), max(46px, 9dvh));
+  }
+  body.playing .board,
+  body.playing canvas {
+    touch-action: none;
+  }
+  body.playing .arena {
+    overscroll-behavior: contain;
+  }
+  body.playing .board {
+    width: min(100%, max(180px, calc(100dvh - 250px)));
+  }
+}
+@media (orientation: landscape) and (max-height: 510px) {
+  body.playing #pad:not([hidden]) {
+    grid-template-columns: repeat(3, min(var(--pad-size), 68px));
+  }
+}

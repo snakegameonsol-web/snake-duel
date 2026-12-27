@@ -37,6 +37,9 @@ create table if not exists settings(fee integer,minimum integer,entry integer,ma
 db.exec(
   "create table if not exists community(owner text not null,slot text not null,body text not null,primary key(owner,slot));",
 );
+db.exec(
+  "create index if not exists games_by_user on games(id,at);create index if not exists support_ref on support(ref);create index if not exists ledger_kind on ledger(id,kind);",
+);
 function atomic(fn) {
   db.exec("begin immediate");
   try {
@@ -244,9 +247,9 @@ function finish(m, w, cancelled = false) {
         m.accountIds[1 - w],
       )[0].n;
       if (n === 5 || n % 10 === 0)
-        log(
+        finance.audit(
           m.accountIds[w],
-          "Repeated wins against one rival",
+          "Risk · repeated wins against one rival",
           m.accountIds[1 - w] + " · " + n + " wins in one hour",
         );
     }
@@ -334,6 +337,7 @@ function playerDetails(actor, m) {
   );
   return {
     type: "player",
+    insights: finance.insights(m.id),
     player,
     section: m.section,
     page: m.page,
@@ -508,11 +512,13 @@ function action(id, m) {
       break;
     case "replay": {
       const row = all(
-        "select data,seat from replay join games using(ref) where id=? and ref=?",
+        "select data,seat from replay join games using(ref) where (id=? or ?=1) and ref=?",
         id,
+        Number(admin(id) && m.review === true),
         m.ref,
       )[0];
       check(row, "Replay unavailable.");
+      if (m.review && admin(id)) log(id, "Reviewed replay", m.ref);
       return { type: "replay", frames: JSON.parse(row.data), seat: row.seat };
     }
     case "data":

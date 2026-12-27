@@ -106,8 +106,9 @@ module.exports = ({ get, put, check, audit, club, admin }) => {
     });
     put(id, "security", s);
   }
-  async function setup(c) {
-    check(!get(c.authID, "factor"), "Already enrolled.");
+  async function setup(c, replace = false) {
+    check(replace || !get(c.authID, "factor"), "Already enrolled.");
+    c.replacing = replace ? get(c.authID, "factor").secret : null;
     c.seed = new OTP.Secret({ size: 20 }).base32;
     c.deadline = Date.now() + 300000;
     const otp = totp(club.identify(c.authID), c.seed);
@@ -118,10 +119,15 @@ module.exports = ({ get, put, check, audit, club, admin }) => {
       qr: await QR.toDataURL(otp.toString(), { width: 210, margin: 2 }),
     };
   }
-  function validate(c, value, allowRecovery = false) {
+  function validate(c, value, allowRecovery = false, replace = false) {
+    if (replace)
+      check(
+        c.replacing && get(c.authID, "factor")?.secret === c.replacing,
+        "Restart setup.",
+      );
     const id = c.authID,
       now = Date.now(),
-      f = get(id, "factor"),
+      f = replace ? null : get(id, "factor"),
       attempts = get(id, "attempts", []);
     const recent = attempts.filter((x) => x > now - 300000);
     check(recent.length < 5, "Too many attempts. Try again in five minutes.");
@@ -158,6 +164,14 @@ module.exports = ({ get, put, check, audit, club, admin }) => {
         last: step,
       });
       delete c.seed;
+      delete c.replacing;
+      if (replace) {
+        const s = get(id, "security");
+        for (const session of s.sessions)
+          if (session.sid !== c.sid) session.verified = false;
+        put(id, "security", s);
+        club.notify(id, "Authenticator changed. Old recovery codes disabled.");
+      }
       audit(id, "Authenticator enabled", c.country);
     } else {
       if (index >= 0) {
@@ -198,6 +212,19 @@ module.exports = ({ get, put, check, audit, club, admin }) => {
     };
   }
   return {
+    regenerate(c, code) {
+      validate(c, code);
+      const id = c.authID,
+        f = get(id, "factor");
+      const codes = Array.from({ length: 8 }, () =>
+        crypto.randomBytes(10).toString("hex"),
+      );
+      f.codes = codes.map(hash);
+      put(id, "factor", f);
+      audit(id, "Recovery codes replaced", c.country);
+      club.notify(id, "New recovery codes generated.");
+      return codes;
+    },
     prepare,
     register,
     setup,

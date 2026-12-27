@@ -68,6 +68,13 @@ function restore(bytes, phrase, file) {
     for (const x of indexes) db.exec(x.sql);
     if (db.prepare("pragma integrity_check").get().integrity_check !== "ok")
       throw Error("Invalid snapshot");
+    for (const { name, rows } of tables) {
+      const actual = db.prepare("select rowid,* from " + name).all();
+      require("node:assert/strict").deepEqual(
+        JSON.parse(JSON.stringify(actual)),
+        rows,
+      );
+    }
     db.exec("commit");
     return db.prepare("select count(*) n from ledger").get().n;
   } finally {

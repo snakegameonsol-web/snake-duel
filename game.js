@@ -25,7 +25,8 @@ let ws,
   toast,
   offer,
   token = "",
-  room = new URLSearchParams(location.search).get("invite") || "",
+  room = "",
+  incoming = new URLSearchParams(location.search).get("invite") || "",
   sound = localStorage.sound !== "off",
   audio,
   lastScore = 0;
@@ -46,6 +47,8 @@ function notify(t) {
 }
 function modal(title, html) {
   $("article").innerHTML = "<h2>" + title + "</h2>" + html;
+  if (!dialog.open && !history.state?.duel)
+    history.pushState({ duel: true }, "", location.href);
   dialog.showModal();
 }
 function send(type, params = {}) {
@@ -213,7 +216,27 @@ function overlay(text = "") {
   $("#overlay").hidden = !text;
   $("#overlay").textContent = text;
 }
+function privatePrompt(code, guest) {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(code))
+    return notify("Invalid invitation.");
+  modal(
+    "Private Duel",
+    "<p>No entry fee · No XP or ranking changes</p>" +
+      (guest
+        ? "<p>Join your friend's private game?</p>"
+        : '<label>Share this link<input readonly id="link" value="' +
+          esc(location.origin + "/?invite=" + code) +
+          '"></label>' +
+          btn("copy", "Copy link")) +
+      primary(
+        "privateStart:" + code,
+        guest ? "Join private duel" : "Start waiting",
+      ) +
+      btn("close", "Cancel"),
+  );
+}
 function home() {
+  room = "";
   clearInterval(timer);
   busy = "";
   document.body.classList.remove("playing");
@@ -226,9 +249,9 @@ function home() {
       `<b style="--c:${c}">${icon}</b><span>${t}<em>${p}</em></span>›`,
       "mode",
     );
-  panel.innerHTML = `<small>01 / PLAY</small><h1>Choose your mode</h1><p>Eat the fruit. Grow your snake. Stay alive.</p>${room ? '<div class="card">Private Free Duel · No XP or ranking ' + btn("clear", "Dismiss") + "</div>" : ""}
+  panel.innerHTML = `<small>01 / PLAY</small><h1>Choose your mode</h1><p>Eat the fruit. Grow your snake. Stay alive.</p>
 ${choice("solo", "#bbfc56", "⚡", "Single Player", "Practice at your own speed")}
-${choice("free", "#62b5ff", "⚔", "Free Duel", room ? "Join your friend" : "Play online and earn points")}
+${choice("free", "#62b5ff", "⚔", "Free Duel", "Play online and earn points")}
 ${choice("cash", "#ffc867", "◎", "Cash Duel", "Test credits only · No real money")}
 ${btn("invite", "＋ Invite a friend", "primary")}`;
 }
@@ -306,6 +329,9 @@ function cash() {
     '<div class="card">' +
     warning() +
     "</div>" +
+    '<p id="queueInfo">' +
+    esc(queueInfo) +
+    "</p>" +
     primary("search", "Find opponent") +
     back;
 }
@@ -318,13 +344,22 @@ function waiting() {
     " duel · " +
     (room && mode === "Free" ? "Private room" : "Online") +
     "</p>" +
+    '<p id="waitTime">Connecting…</p>' +
     btn("cancel", "Cancel search");
+  const start = Date.now();
+  timer = setInterval(() => {
+    if ($("#waitTime"))
+      $("#waitTime").textContent =
+        clockText(Math.floor((Date.now() - start) / 1000)) + " · " + queueInfo;
+  }, 500);
 }
+let queueInfo = "Checking connection";
 function showOffer(m) {
+  clearInterval(timer);
   offer = m;
   busy = "offer";
   let n = 15;
-  panel.innerHTML = `<small>TEST CREDITS · <span id="seconds">15</span>s</small><h2>Opponent found</h2><p>Requested ${money(m.requested)} · Opponent ${money(m.other)}</p><strong>Each pays ${m.currency} ${money(m.amount)}<br>Winner receives ${money(m.prize)}</strong><div class="card">${warning(m.fee)}</div>${primary("accept", "Accept match") + btn("reject", "Keep searching")}`;
+  panel.innerHTML = `<small>TEST CREDITS · <span id="seconds">15</span>s</small><h2>Opponent found</h2><p>Requested ${money(m.requested)} · Opponent ${money(m.other)}</p><strong>Each pays ${m.currency} ${money(m.amount)}<br>Pool ${money(2 * m.amount)} · Fee ${money(2 * m.amount - m.prize)}<br>Winner receives ${money(m.prize)}<br>Ping · ${m.ping.join(" / ")} ms</strong><div class="card">${warning(m.fee)}</div>${primary("accept", "Accept match") + btn("reject", "Keep searching")}`;
   timer = setInterval(() => {
     if ($("#seconds")) $("#seconds").textContent = Math.max(0, --n);
   }, 1000);
@@ -346,15 +381,31 @@ function scores(s, animate = false) {
   lastScore = s.scores[seat];
   paint(s, animate);
 }
+let registrationPaused = false,
+  reconnectClock;
 function receive(m) {
+  if (m.registrationPaused !== undefined)
+    registrationPaused = m.registrationPaused;
   if (finReceive(m)) return;
   if (m.online !== undefined) $("#online").textContent = m.online + " online";
   switch (m.type) {
     case "online":
+      queueInfo =
+        Object.entries(m.queues || {})
+          .map(([c, n]) => c + " " + n)
+          .join(" · ") +
+        " waiting · " +
+        latency(m.ping) +
+        " · Jitter " +
+        (m.jitter || 0) +
+        " ms";
+      if ($("#queueInfo")) $("#queueInfo").textContent = queueInfo;
       if (ready && ws.readyState === WebSocket.OPEN && m.echo)
         send("ping", { echo: m.echo });
       break;
     case "welcome":
+      if (incoming && !m.authenticated && !dialog.open)
+        login("signin", "Sign in to review your private invitation.");
       ready = true;
       account = m.authenticated;
       if (account) send("data");
@@ -388,6 +439,12 @@ function receive(m) {
         data.club = prior;
         updateClub(m.club);
       }
+      if (incoming && !dialog.open && !busy) {
+        const code = incoming;
+        incoming = "";
+        history.replaceState(null, "", location.pathname);
+        privatePrompt(code, true);
+      }
       if (dialog.open && $("#topic") && !$("#msg").value)
         $("#myTickets").innerHTML = lines(data.inbox, ticketLine);
       if (!m.club)
@@ -418,6 +475,7 @@ function receive(m) {
       break;
     case "match_found":
     case "match_resumed":
+      room = "";
       dialog.close();
       clearInterval(timer);
       busy = "game";
@@ -444,11 +502,24 @@ function receive(m) {
     case "match_start":
     case "state":
     case "opponent_reconnected":
+      clearInterval(reconnectClock);
       overlay();
       if (m.state) scores(m.state, m.type === "state");
       break;
     case "opponent_disconnected":
-      overlay("Opponent offline · 15s to return");
+      clearInterval(reconnectClock);
+      const end = Date.now() + 1000 * (m.reconnectInSeconds || 15);
+      const tick = () => {
+        if (busy !== "game" || Date.now() >= end)
+          return clearInterval(reconnectClock);
+        overlay(
+          "Opponent offline · " +
+            Math.ceil((end - Date.now()) / 1000) +
+            "s to return",
+        );
+      };
+      tick();
+      reconnectClock = setInterval(tick, 250);
       break;
     case "match_over":
     case "opponent_left":
@@ -497,7 +568,23 @@ function receive(m) {
       notify(m.message);
   }
 }
+window.addEventListener("popstate", () => {
+  if (dialog.open) dialog.close();
+  else if (!["game", "queue", "offer"].includes(busy)) home();
+});
+dialog.addEventListener("close", () => {
+  if (!dialog.open) {
+    if (dialog.contains($("#notice"))) document.body.append($("#notice"));
+    $("article").replaceChildren();
+    pendingChange = null;
+  }
+});
 function connect() {
+  pendingChange = null;
+  adminPage = "Dashboard";
+  adminQuery = "";
+  watching = "";
+  if (dialog.open && !$("#login")) dialog.close();
   if (ws) {
     ws.onclose = null;
     ws.close();
@@ -528,7 +615,7 @@ function connect() {
     if (dialog.open && !$("#login")) dialog.close();
     $("#bell").textContent = "🔔";
     $("#online").textContent = "Offline";
-    if (["game", "queue", "offer"].includes(busy)) home();
+    if (["game", "queue", "offer", "result", "replay"].includes(busy)) home();
     if (e.code !== 4001)
       setTimeout(() => {
         if (ws === socket) connect();
@@ -711,6 +798,7 @@ function login(mode = "signin", message = "", address = "") {
           });
           break;
         case "signup":
+          if (registrationPaused) throw Error("Game registration is paused.");
           result = await auth.signUp({
             email,
             password,
@@ -797,7 +885,7 @@ function renderPlayer(m) {
     return `<div class="recordHead"><strong>${label}</strong><b>${value}</b></div><em>${esc(x.at)} UTC</em>${x.ref ? "<em>Ref · " + esc(x.ref) + "</em>" : ""}`;
   });
   root.innerHTML = `<h3>${esc(m.player.icon)} ${esc(m.player.name)}</h3>
- <div class="playerEmail">${esc(email || "Email unavailable")}</div>
+ ${detailPanel(m.insights)}<div class="playerEmail">${esc(email || "Email unavailable")}</div>
  <em>${m.player.blocked ? "Suspended" : "Active"} · ${esc(m.player.id)}</em>
  <h4>Test balances</h4>
  <div class="metrics">${["USD", "EUR", "GBP"].map((c) => "<div>" + c + "<strong>" + money(m.balances.find((b) => b.currency === c)?.total || 0) + "</strong></div>").join("")}</div>
@@ -968,7 +1056,7 @@ function admin() {
       )
       .join(
         "",
-      )}<label><input type="checkbox" name="maintenance" ${cfg.maintenance ? "checked" : ""}> Maintenance · Pause new games</label><button class="lime">Save settings</button></form>`,
+      )}<label><input type="checkbox" name="maintenance" ${cfg.maintenance ? "checked" : ""}> Maintenance · Pause new games</label><label>Fresh authenticator code<input name="code" required autocomplete="one-time-code"></label><button class="lime">Save settings</button></form>`,
   };
   modal(
     "Admin panel",
@@ -980,6 +1068,7 @@ function admin() {
       const f = new FormData(e.target);
       const cents = (k) => Math.round(Number(f.get(k)) * 100);
       send("configure", {
+        code: f.get("code"),
         fee: Number(f.get("fee")),
         minimum: cents("minimum"),
         entry: cents("entry"),
@@ -1024,6 +1113,10 @@ document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-a]");
   if (!el) return;
   const [a, id] = el.dataset.a.split(":");
+  if (a === "account" && token && !ready) {
+    connect();
+    return;
+  }
   if (a === "close") return dialog.close();
   if (a === "home" && ["game", "queue", "offer"].includes(busy)) return;
   if (a === "home") {
@@ -1069,7 +1162,7 @@ document.addEventListener("click", async (e) => {
     mode = a === "free" ? "Free" : $("#currency").value;
     send("join_queue", {
       mode,
-      room: a === "free" ? room : "",
+      room: "",
       amount: Math.round(Number($("#amount")?.value) * 100),
     });
     waiting();
@@ -1108,16 +1201,18 @@ document.addEventListener("click", async (e) => {
         send("leave_match");
       break;
     case "invite":
-      room = crypto.randomUUID();
-      home();
-      modal(
-        "Invite a friend",
-        '<p>Share this private link, then both choose Free Duel.</p><input readonly id="link" value="' +
-          esc(location.origin + "/?invite=" + room) +
-          '">' +
-          btn("copy", "Copy link"),
-      );
+      privatePrompt(crypto.randomUUID(), false);
       break;
+    case "privateStart": {
+      if (!data || !ready) return notify("Sign in first.");
+      const code = el.dataset.a.split(":")[1];
+      dialog.close();
+      mode = "Free";
+      room = code;
+      send("join_queue", { mode, room });
+      waiting();
+      break;
+    }
     case "copy":
       $("#link").select();
       try {
@@ -1126,11 +1221,6 @@ document.addEventListener("click", async (e) => {
       } catch {
         notify("Copy the selected link.");
       }
-      break;
-    case "clear":
-      room = "";
-      history.replaceState(null, "", "/");
-      home();
       break;
     case "wallet":
       wallet();
@@ -1199,8 +1289,18 @@ document.addEventListener("click", async (e) => {
             )
             .join("") +
           "</select></label>" +
+          '<label>Button size<input id="padSize" type="range" min="46" max="78" value="' +
+          (Number(localStorage.padSize) || 62) +
+          '"></label><label>Visibility<input id="padOpacity" type="range" min="35" max="100" value="' +
+          (Number(localStorage.padOpacity) || 100) +
+          '"></label>' +
           "<p>Move with arrow keys, WASD or swipe across the board.</p>",
       );
+      for (const k of ["padSize", "padOpacity"])
+        $("#" + k).oninput = (e) => {
+          localStorage[k] = e.target.value;
+          applyPad();
+        };
       $("#hand").onchange = (e) => {
         localStorage.pad = e.target.value;
         applyPad();
@@ -1275,7 +1375,8 @@ document.addEventListener("click", async (e) => {
       send("resolve", { ticket: Number(id), closed: a === "resolve" });
       break;
     case "block":
-      if (confirm(el.textContent + " this player?")) send("block", { id });
+      if (confirm(el.textContent + " this player?"))
+        send("block", { id, code: prompt("Fresh authenticator code") });
       break;
   }
 });
@@ -1352,6 +1453,14 @@ function ranking() {
   openClub("ranking");
 }
 function applyPad() {
+  document.body.style.setProperty(
+    "--pad-size",
+    (Number(localStorage.padSize) || 62) + "px",
+  );
+  document.body.style.setProperty(
+    "--pad-opacity",
+    (Number(localStorage.padOpacity) || 100) / 100,
+  );
   document.body.dataset.pad = localStorage.pad || "center";
 }
 applyPad();

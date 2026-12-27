@@ -58,6 +58,10 @@ test("minimum, currency isolation, transaction rollback, draw and commission", (
   assert.throws(() => action("a", { type: "block", id: "b" }));
   assert.equal(get("admin").admin.revenue[0].total, 1272);
   assert.throws(() => action("admin", { type: "replay", ref: "tie" }));
+  assert.equal(
+    action("admin", { type: "replay", ref: "tie", review: true }).type,
+    "replay",
+  );
 });
 
 test("only the administrator may resolve tickets", () => {

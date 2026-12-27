@@ -83,6 +83,34 @@ test("Deposits, approval holds, receipts, MFA, limits and encrypted recovery", a
   assert.throws(() => f.canPlay(c, "USD", 600));
   op({ op: "pause", hours: 24 });
   assert.throws(() => f.canPlay(c, "USD", 400));
+  f.put("!", "controls", { deposit: true });
+  assert.throws(() => op({ ...request, ref: crypto.randomUUID() }));
+  f.put("!", "controls", {});
+  const replacement = await sec.setup(c, true);
+  assert.throws(() => sec.validate(c, "invalid", false, true));
+  const newOtp = new (require("otpauth").TOTP)({ secret: replacement.secret });
+  const renewed = sec.validate(
+    c,
+    newOtp.generate({ timestamp: Date.now() - 30000 }),
+    false,
+    true,
+  );
+  assert.throws(() => sec.validate(c, codes[1], true));
+  const fresh = sec.regenerate(c, newOtp.generate());
+  assert.throws(() => sec.validate(c, renewed[0], true));
+  sec.validate(c, fresh[0], true);
+  store.finish(
+    {
+      id: "practice",
+      mode: "Easy",
+      accountIds: ["a"],
+      solo: true,
+      players: [{ name: "A" }],
+      scores: [4],
+      replayFrames: [],
+    },
+    null,
+  );
   const pass = crypto.randomUUID(),
     bytes = store.snapshot(pass),
     { restore } = require("./backup");

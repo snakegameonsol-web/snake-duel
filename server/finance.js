@@ -99,6 +99,9 @@ module.exports = ({
     }
     put("!", "initialized", true);
   }
+  function controls() {
+    return get("!", "controls", {});
+  }
   const policy = () =>
     get("!", "policy", { countries: {}, methods, paused: false, cap: 10000 });
   const limits = (id) =>
@@ -165,10 +168,15 @@ module.exports = ({
   function canPlay(p, c, n) {
     const id = p.accountId,
       l = limits(id);
+    check(!controls().paid && !controls().all, "New paid matches are paused.");
     eligibility(id, p.country);
     check(
-      Number.isFinite(p.rtt) && p.rtt <= 250 && Date.now() - p.lastSeen < 5000,
-      "Connection check required. Wait for ping below 251 ms.",
+      !(p.unstableUntil > Date.now()) &&
+        Date.now() - (p.measuredAt ?? p.lastSeen) < 5000 &&
+        Number.isFinite(p.rtt) &&
+        p.rtt <= 250 &&
+        Date.now() - p.lastSeen < 5000,
+      "Wait for a stable connection with ping below 251 ms.",
     );
     check(
       n >= settings().entry &&
@@ -204,6 +212,10 @@ module.exports = ({
   }
   function order(id, m, ip) {
     const { kind, c, n, method, ref } = m;
+    check(
+      !controls()[kind === "Deposit" ? "deposit" : "withdraw"],
+      "This operation is paused.",
+    );
     check(
       currencies.includes(c) &&
         ["Deposit", "Withdraw"].includes(kind) &&
@@ -254,6 +266,11 @@ module.exports = ({
     const { state, kind, c, n, ref } = x,
       next = m.state;
     if (state === next) return;
+    if (["Processing", "Completed"].includes(next))
+      check(
+        !controls()[kind === "Deposit" ? "deposit" : "withdraw"],
+        "This operation is paused.",
+      );
     if (kind === "Deposit") {
       check(target === id || next === "Refunded");
       check(
@@ -547,6 +564,47 @@ module.exports = ({
       } else check(false);
     });
   }
+  function insights(id) {
+    const s = security.summary(id),
+      l = limits(id),
+      k = kyc(id);
+    return {
+      enrolled: s.enrolled,
+      last: s.history[0],
+      country: k.country,
+      until: l.until,
+      blocked: !!user(id)?.blocked,
+      disconnects: all(
+        "select count(*) n from community where owner='!' and slot glob '6:audit:*' and json_extract(body,'$.id')=? and json_extract(body,'$.action')='Connection lost'",
+        id,
+      )[0].n,
+      cancellations: all(
+        "select count(*) n from games where id=? and result in ('Refund','Cancelled')",
+        id,
+      )[0].n,
+      reports: all(
+        "select count(*) n from support where category='Social' and ref=?",
+        club.identify(id),
+      )[0].n,
+      totals: currencies.map((c) => ({
+        ...totals(id, c),
+        withdrawals:
+          list("paid:", id)
+            .filter((x) => x.c === c)
+            .reduce((n, x) => n + x.n, 0) -
+          all(
+            "select coalesce(sum(amount),0) n from ledger where id=? and currency=? and kind='Withdraw'",
+            id,
+            c,
+          )[0].n,
+      })),
+    };
+  }
+  function recent() {
+    return all(
+      "select rowid receipt,* from ledger order by rowid desc limit 50",
+    );
+  }
   function data(id) {
     const p = policy();
     return {
@@ -563,11 +621,15 @@ module.exports = ({
       manager: admin(id)
         ? {
             policy: p,
+            receipts: recent(),
+            backup: get("!", "backupState"),
+            controls: controls(),
             orders: list("order:"),
             overview: overview(),
             audit: list("audit:"),
             accounts: all("select id,name from users").map((u) => ({
               ...u,
+              enrolled: security.summary(u.id).enrolled,
               identity: kyc(u.id),
               limits: limits(u.id),
             })),
@@ -582,6 +644,9 @@ module.exports = ({
   }
   return {
     allowed,
+    insights,
+    recent,
+    controls,
     security,
     bootstrap,
     journal,

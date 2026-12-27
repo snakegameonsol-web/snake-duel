@@ -36,6 +36,7 @@ async function test() {
       ),
     ]);
     b = await chromium.launch({ channel: "chrome" });
+    let testOTP;
     const errors = [];
     async function open(id, width) {
       const p = await b.newPage({ viewport: { width, height: 850 } });
@@ -59,7 +60,9 @@ async function test() {
         const secret = await p.textContent("#setupSecret");
         await p.fill(
           "#otp",
-          new (require("otpauth").TOTP)({ secret }).generate(),
+          (testOTP = new (require("otpauth").TOTP)({ secret })).generate({
+            timestamp: Date.now() - 30000,
+          }),
         );
         await p.click("[data-a=confirmOTP]");
         await p.waitForSelector("#codes");
@@ -84,6 +87,22 @@ async function test() {
     console.log("Guest solo passed");
     const a = await open("alpha", 1280),
       c = await open("beta", 375);
+    await click(a, "invite");
+    const url = await a.inputValue("#link");
+    await click(a, "close");
+    assert.equal(await a.locator("#panel").getByText("Dismiss").count(), 0);
+    await c.goto(url);
+    await c.getByText("Join private duel", { exact: true }).click();
+    await c.getByText(/Private room/).waitFor();
+    await click(c, "cancel");
+    await c.getByText("Play online and earn points").waitFor();
+    await click(a, "invite");
+    await a.locator('[data-a^="privateStart:"]').click();
+    await click(a, "cancel");
+    await a.getByText("Play online and earn points").waitFor();
+    console.log(
+      "Private invite dismissal, link confirmation and cancellation passed",
+    );
     await click(a, "account");
     const code = await a.innerText(".passport small");
     await click(a, "close");
@@ -237,11 +256,16 @@ async function test() {
     await click(a, "tab:Settings");
     const maintenance = a.locator('[name="maintenance"]');
     await maintenance.check();
+    await a.fill("[name=code]", testOTP.generate());
     await a.click("#config button");
     await a.waitForFunction(() => data.settings.maintenance === 1);
     await click(c, "free");
     await c.getByText(/Maintenance in progress/).waitFor();
     await maintenance.uncheck();
+    await a.fill(
+      "[name=code]",
+      testOTP.generate({ timestamp: Date.now() + 30000 }),
+    );
     await a.click("#config button");
     await a.waitForFunction(() => data.settings.maintenance === 0);
     await click(a, "tab:Live Matches");
@@ -264,6 +288,28 @@ async function test() {
     await click(a, "history");
     await a.locator('[data-a^="replay:"]').first().click();
     await a.waitForSelector("#seek");
+    await click(a, "home");
+    await click(a, "account");
+    await click(a, "admin");
+    await click(a, "tab:Emergency Controls");
+    a.on("dialog", (d) => d.accept());
+    await a.check("#stopfree");
+    await a.fill("#stopNotice", "Free play temporarily paused");
+    await a.fill("#stopCode", "invalid");
+    await click(a, "stopSave");
+    await a.getByText(/Invalid or used code/).waitFor();
+    assert.ok(!(await a.evaluate(() => data.finance.manager.controls.free)));
+    await a.waitForTimeout(31000);
+    await a.fill(
+      "#stopCode",
+      testOTP.generate({ timestamp: Date.now() + 30000 }),
+    );
+    await click(a, "stopSave");
+    await a.waitForFunction(() => data.finance.manager.controls.free);
+    await click(c, "home");
+    await click(c, "free");
+    await c.getByText(/Free play temporarily paused/).waitFor();
+    console.log("Emergency control rejects invalid OTP and blocks free play");
     assert.deepEqual(errors, []);
     console.log("Free, reconnect, history, replay passed");
   } finally {

@@ -47,6 +47,7 @@ module.exports = function (waiting, send, createMatch) {
           amount: pair.n,
           fee: store.settings().fee,
           prize: store.prize(pair.n, store.settings().fee),
+          ping: pair.map((q) => q.rtt),
           requested: p.n,
           other: p === a ? b.n : a.n,
         });
@@ -108,6 +109,7 @@ module.exports = function (waiting, send, createMatch) {
               .balances.some((x) => x.currency === c.mode && x.total >= c.n),
           "Check your entry and test balance.",
         );
+      c.waitSince = Date.now();
       c.ticket = Symbol();
       c.skip = new Set();
       waiting.push(c);
