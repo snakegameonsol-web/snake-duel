@@ -37,6 +37,7 @@ updateUser(){calls.push('updated');return {}}
 }})}`,
       }),
     );
+    await p.addInitScript(() => (localStorage.duelGuide = "seen"));
     await p.goto(origin);
     await p.click("#account");
     await p.fill("#email", "test@example.invalid");

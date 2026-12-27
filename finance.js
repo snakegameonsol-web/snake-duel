@@ -247,7 +247,7 @@ function walletUI() {
       fsSelect("fcurrency", "Currency", ["All", ...currencies]) +
       finField("fday", "UTC date", "", "date") +
       finField("fsearch", "Search receipts") +
-      btn("fcsv", "Download CSV") +
+      btn("fcsv", "Download page CSV") +
       '<div id="receipts"></div>';
   if (finPage === "Identity")
     html +=
@@ -334,29 +334,16 @@ function walletUI() {
       walletUI();
     };
   if ($("#receipts")) {
-    const filter = () => {
-      filtered = f.history.filter(
-        (x) =>
-          (fv("fcurrency") === "All" || fv("fcurrency") === x.c) &&
-          x.at.startsWith(fv("fday")) &&
-          JSON.stringify(x).toLowerCase().includes(fv("fsearch").toLowerCase()),
-      );
-      $("#receipts").innerHTML = frows(
-        filtered,
-        (x) =>
-          esc("#" + x.rid + " · " + x.kind + " · " + x.c + " " + money(x.n)) +
-          "<p>" +
-          esc(x.at + " UTC · " + x.ref) +
-          "<br>" +
-          money(x.before) +
-          " → " +
-          money(x.after) +
-          "</p>",
-      );
-    };
-    for (const id of ["fcurrency", "fday", "fsearch"])
-      $("#" + id).oninput = filter;
-    filter();
+    let debounce;
+    for (const k of ["fcurrency", "fday", "fsearch"])
+      $("#" + k).oninput = () => {
+        clearTimeout(debounce);
+        debounce = setTimeout(() => {
+          if ($("#receipts")) loadReceipts(0);
+        }, 350);
+      };
+    filtered = [];
+    loadReceipts(0);
   }
 }
 function financePanels() {

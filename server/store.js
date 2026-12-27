@@ -76,6 +76,19 @@ const finance = require("./finance")({
   post,
   club,
 });
+const beta = require("./beta")({
+  finance,
+  post,
+  all,
+  run,
+  atomic,
+  register,
+  user,
+  admin,
+  check,
+  settings,
+  club,
+});
 function register(id, name) {
   run("insert or ignore into users(id,name) values(?,?)", id, name);
   club.identify(id);
@@ -239,7 +252,8 @@ function finish(m, w, cancelled = false) {
         m.reason || null,
       ),
     );
-    if (!cancelled) club.complete(m);
+    if (m.snakes) beta.record(m, w, cancelled);
+    if (!cancelled && !m.bot) club.complete(m);
     if (h && !cancelled && w !== null) {
       const n = all(
         "select count(*) n from games g join games o on g.ref=o.ref where g.id=? and o.id=? and g.result='Win' and g.mode<>'Free' and g.at>=datetime('now','-1 hour')",
@@ -259,12 +273,12 @@ function finish(m, w, cancelled = false) {
     );
   });
 }
-function data(id) {
+function data(id, compact = false) {
   const profile = user(id);
   return {
     type: "data",
     profile,
-    finance: finance.data(id),
+    finance: finance.data(id, compact),
     club: club.summary(id),
     settings: settings(),
     balances: all(
@@ -280,7 +294,7 @@ function data(id) {
       id,
     ),
     stats: all(
-      "select result,count(*) count,max(points) best,sum(points) points from games where id=? group by result",
+      "select result,count(*) count,max(points) best,sum(points) points from games where id=? and mode not like 'Practice%' group by result",
       id,
     ),
     leaders: all(
@@ -290,27 +304,29 @@ function data(id) {
       "select rowid ticket,* from support where id=? order by rowid desc limit 50",
       id,
     ),
-    admin: admin(id)
-      ? {
-          progression: club.adminRows(),
-          logs: all("select * from events order by rowid desc limit 200"),
-          reports: all(
-            "select currency,sum(case when at>=date('now') then amount else 0 end) today,sum(case when at>=date('now','-6 days') then amount else 0 end) week,sum(case when at>=date('now','start of month') then amount else 0 end) month,sum(amount) total from ledger where id='house' group by currency",
-          ),
-          summary: all(
-            "select (select count(*) from ledger) transactions,(select count(*) from users where blocked=1) suspended,(select count(*) from games where result='Refund' and seat=0) refunds,(select count(*) from users) players,(select count(distinct ref) from games) matches,(select count(*) from support where closed=0) open",
-          )[0],
-          users: all("select * from users order by rowid desc limit 500"),
-          matches: all("select * from games order by rowid desc limit 100"),
-          entries: all("select * from ledger order by rowid desc limit 100"),
-          revenue: all(
-            "select currency,sum(amount) total from ledger where id='house' group by currency",
-          ),
-          tickets: all(
-            "select rowid as ticket,* from support order by closed,rowid desc limit 100",
-          ),
-        }
-      : null,
+    admin: compact
+      ? admin(id)
+      : admin(id)
+        ? {
+            progression: club.adminRows(),
+            logs: all("select * from events order by rowid desc limit 200"),
+            reports: all(
+              "select currency,sum(case when at>=date('now') then amount else 0 end) today,sum(case when at>=date('now','-6 days') then amount else 0 end) week,sum(case when at>=date('now','start of month') then amount else 0 end) month,sum(amount) total from ledger where id='house' group by currency",
+            ),
+            summary: all(
+              "select (select count(*) from ledger) transactions,(select count(*) from users where blocked=1) suspended,(select count(*) from games where result='Refund' and seat=0) refunds,(select count(*) from users) players,(select count(distinct ref) from games) matches,(select count(*) from support where closed=0) open",
+            )[0],
+            users: all("select * from users order by rowid desc limit 500"),
+            matches: all("select * from games order by rowid desc limit 100"),
+            entries: all("select * from ledger order by rowid desc limit 100"),
+            revenue: all(
+              "select currency,sum(amount) total from ledger where id='house' group by currency",
+            ),
+            tickets: all(
+              "select rowid as ticket,* from support order by closed,rowid desc limit 100",
+            ),
+          }
+        : null,
   };
 }
 function playerDetails(actor, m) {
@@ -526,9 +542,10 @@ function action(id, m) {
     default:
       check(false);
   }
-  return data(id);
+  return data(id, m.compact === true);
 }
 module.exports = {
+  beta,
   finance,
   snapshot: (phrase) => require("./backup").snapshot(db, phrase),
   club,

@@ -66,6 +66,7 @@ module.exports = ({
         "Deposit refund": "clearing",
         "Withdrawal reserved": "pending",
         "Withdrawal returned": "pending",
+        "Beta gift": "promotions",
         Correction: "adjustments",
       }[kind] || "escrow";
     const row = {
@@ -201,6 +202,17 @@ module.exports = ({
   }
   function depositAllowed(id, c, n, ip) {
     eligibility(id, ip);
+    const cap = get("!", "beta", {}).daily ?? 50000;
+    check(
+      all(
+        "select coalesce(sum(amount),0) n from ledger where id=? and currency=? and kind in ('Deposit','Beta gift') and at>=date('now')",
+        id,
+        c,
+      )[0].n +
+        n <=
+        cap,
+      "Daily test credit limit reached.",
+    );
     starts().forEach((since, i) => {
       const max = limits(id)[c]?.["deposit" + i];
       if (max)
@@ -349,10 +361,12 @@ module.exports = ({
       )[0].n;
       const commission = sum((x) => x.kind === "Commission"),
         draws = sum((x) => x.kind === "Draw"),
-        adjustments = sum((x) => x.kind === "Correction");
+        adjustments = sum((x) => x.kind === "Correction"),
+        gifts = sum((x) => x.kind === "Beta gift");
       const difference =
         deposits +
-        adjustments -
+        adjustments +
+        gifts -
         withdrawals -
         locked -
         pending -
@@ -399,6 +413,7 @@ module.exports = ({
         commission,
         draws,
         adjustments,
+        gifts,
         difference,
         broken,
       };
@@ -605,7 +620,7 @@ module.exports = ({
       "select rowid receipt,* from ledger order by rowid desc limit 50",
     );
   }
-  function data(id) {
+  function data(id, compact = false) {
     const p = policy();
     return {
       methods,
@@ -617,24 +632,27 @@ module.exports = ({
       security: security.summary(id),
       wallets: currencies.map((c) => totals(id, c)),
       orders: list("order:", id),
-      history: list("journal:", id),
-      manager: admin(id)
-        ? {
-            policy: p,
-            receipts: recent(),
-            backup: get("!", "backupState"),
-            controls: controls(),
-            orders: list("order:"),
-            overview: overview(),
-            audit: list("audit:"),
-            accounts: all("select id,name from users").map((u) => ({
-              ...u,
-              enrolled: security.summary(u.id).enrolled,
-              identity: kyc(u.id),
-              limits: limits(u.id),
-            })),
-          }
-        : null,
+      history: [],
+      manager:
+        !compact && admin(id)
+          ? {
+              policy: p,
+              receipts: recent(),
+              backup: get("!", "backupState"),
+              controls: controls(),
+              orders: list("order:"),
+              overview: overview(),
+              audit: all(
+                "select body from community where owner='!' and slot glob '6:audit:*' order by rowid desc limit 200",
+              ).map((x) => JSON.parse(x.body)),
+              accounts: all("select id,name from users").map((u) => ({
+                ...u,
+                enrolled: security.summary(u.id).enrolled,
+                identity: kyc(u.id),
+                limits: limits(u.id),
+              })),
+            }
+          : null,
     };
   }
   function started(id) {
@@ -643,6 +661,7 @@ module.exports = ({
       put(id, "playStart", now);
   }
   return {
+    balance,
     allowed,
     insights,
     recent,

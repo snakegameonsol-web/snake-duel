@@ -41,6 +41,12 @@ async function test() {
     async function open(id, width) {
       const p = await b.newPage({ viewport: { width, height: 850 } });
       p.setDefaultTimeout(10000);
+      p.on("websocket", (ws) =>
+        ws.on("framereceived", (e) => {
+          const m = JSON.parse(e.payload);
+          if (m.type === "error") console.log("Server reply", m.message);
+        }),
+      );
       p.on("pageerror", (e) => {
         console.log(e);
         errors.push(e);
@@ -55,7 +61,13 @@ async function test() {
               "'})}})}",
           }),
         );
+      await p.addInitScript(() => {
+        if (location.protocol === "http:") localStorage.cashRules = "seen";
+      });
       await p.goto("http://127.0.0.1:19991/");
+      if (!id) {
+        await p.getByText("Skip", { exact: true }).click();
+      }
       if (id === "alpha") {
         const secret = await p.textContent("#setupSecret");
         await p.fill(
@@ -79,12 +91,78 @@ async function test() {
       return p;
     }
     const click = (p, a) => p.click('[data-a="' + a + '"]:visible');
+    if (process.argv.includes("--beta")) {
+      const a = await open("alpha", 1200),
+        c = await open("beta", 390);
+      await click(a, "account");
+      await click(a, "admin");
+      await click(a, "tab:Game Modes");
+      for (const key of ["solo", "free", "paid"])
+        await a.uncheck("#available" + key);
+      await a.fill("#bOTP", testOTP.generate());
+      await click(a, "saveModes");
+      await c.waitForSelector(".unavailable[data-a=cash]");
+      for (const key of ["cash", "solo", "free"]) {
+        await click(c, key);
+        await c.getByText(/is temporarily unavailable/).waitFor();
+        await click(c, "close");
+      }
+      await c.goto("about:blank");
+      for (const key of ["solo", "free", "paid"])
+        await a.check("#available" + key);
+      await a.fill(
+        "#bOTP",
+        testOTP.generate({ timestamp: Date.now() + 30000 }),
+      );
+      await click(a, "saveModes");
+      await a.waitForFunction(() => !modeState.paid);
+      await c.goto("http://127.0.0.1:19991/");
+      await c.getByText(/available again/).waitFor();
+      await c.waitForFunction(() => !!data);
+      await click(c, "feedback");
+      for (let i = 0; i < 5; i++) await c.selectOption("#star" + i, "4");
+      await click(c, "betaSubmit:feedback");
+      await c.waitForSelector("dialog", { state: "hidden" });
+      await click(c, "bug");
+      await c.fill("#betaText", "Synthetic test");
+      await click(c, "betaSubmit:bug");
+      await c.waitForSelector("dialog", { state: "hidden" });
+      await click(a, "tab:Bug Reports");
+      await a.getByText("Synthetic test").waitFor();
+      await click(c, "wallet");
+      await click(c, "fin:History");
+      await c
+        .getByText(/Beta gift/)
+        .first()
+        .waitFor();
+      await click(c, "close");
+      await click(a, "close");
+      await click(a, "free");
+      await click(c, "free");
+      await c.waitForSelector("[data-a=leave]");
+      c.on("dialog", (d) => d.accept());
+      await click(c, "leave");
+      await a.getByText("You won!", { exact: true }).waitFor();
+      await c.getByText("You lost", { exact: true }).waitFor();
+      assert.deepEqual(errors, []);
+      console.log(
+        "Mode controls, offline reactivation, feedback, diagnostics, history and Free Duel win/loss passed",
+      );
+      return;
+    }
     const g = await open("", 390);
     await click(g, "solo");
     await click(g, "play");
     await g.waitForSelector("[data-a=leave]");
     await g.waitForSelector("[data-a=solo]");
-    console.log("Guest solo passed");
+    assert.equal(await g.textContent("#verdict"), "You lost");
+    await click(g, "home");
+    await click(g, "practice");
+    await g.selectOption("#botLevel", "Expert");
+    await click(g, "botStart");
+    await g.waitForSelector("[data-a=leave]");
+    await g.waitForSelector("#verdict");
+    console.log("Guest solo and expert bot results passed");
     const a = await open("alpha", 1280),
       c = await open("beta", 375);
     await click(a, "invite");
@@ -127,6 +205,7 @@ async function test() {
     await a.waitForSelector("[data-a=leave]");
     await c.waitForSelector("[data-a=leave]");
     await a.getByText("Game over").waitFor();
+    assert.equal(await a.textContent("#verdict"), "It's a draw");
     assert.equal(await a.evaluate(() => data.club.xp), 0);
     for (const p of [a, c]) await click(p, "home");
     await click(c, "skins");
@@ -150,7 +229,7 @@ async function test() {
       await click(p, "Deposit");
       await p.click('[data-a^="moveProcessing"]');
       await p.click('[data-a^="moveCompleted"]');
-      await p.getByText(/USD 50.00 ·/).waitFor();
+      await p.getByText(p === a ? /USD 50.00 ·/ : /USD 150.00 ·/).waitFor();
       await click(p, "close");
       await click(p, "cash");
       await p.fill("#amount", p === a ? "20" : "6");
@@ -166,6 +245,8 @@ async function test() {
     c.on("dialog", (d) => d.accept());
     await click(c, "leave");
     await a.getByText("Victory", { exact: true }).waitFor();
+    assert.equal(await a.textContent("#verdict"), "You won!");
+    assert.equal(await c.textContent("#verdict"), "You lost");
     await click(a, "again");
     await c.getByText(/Accept rematch/).waitFor();
     await click(c, "again");
@@ -218,7 +299,7 @@ async function test() {
     await click(a, "player:beta");
     await a.getByText("beta@example.invalid").waitFor();
     assert.match(await a.innerText("#playerRows"), /Loss/);
-    assert.match(await a.innerText("#playerDetails"), /38.00/);
+    assert.match(await a.innerText("#playerDetails"), /138.00/);
     await a.click("[data-section=transactions]");
     await a
       .locator("#playerRows")
@@ -238,6 +319,14 @@ async function test() {
     await click(c, "ticket");
     await click(a, "account");
     await click(a, "admin");
+    for (const page of await a.evaluate(() => betaTabs)) {
+      console.log("Loading", page);
+      await click(a, "tab:" + page);
+      await a.waitForFunction(
+        () => document.querySelector("#betaRoot")?.textContent !== "Loading…",
+      );
+    }
+    console.log("Beta tabs loaded");
     for (const page of await a.evaluate(() => finTabs)) {
       await click(a, "tab:" + page);
       assert.equal(
@@ -261,6 +350,7 @@ async function test() {
     await a.waitForFunction(() => data.settings.maintenance === 1);
     await click(c, "free");
     await c.getByText(/Maintenance in progress/).waitFor();
+    if (await c.locator("dialog").isVisible()) await click(c, "close");
     await maintenance.uncheck();
     await a.fill(
       "[name=code]",
@@ -306,9 +396,17 @@ async function test() {
     );
     await click(a, "stopSave");
     await a.waitForFunction(() => data.finance.manager.controls.free);
+    await c.waitForFunction(() => modeState.free);
     await click(c, "home");
     await click(c, "free");
-    await c.getByText(/Free play temporarily paused/).waitFor();
+    await c
+      .locator("article")
+      .getByText(/Free play temporarily paused/)
+      .waitFor();
+    await c
+      .locator("article")
+      .getByText(/Free Duel is temporarily unavailable/)
+      .waitFor();
     console.log("Emergency control rejects invalid OTP and blocks free play");
     assert.deepEqual(errors, []);
     console.log("Free, reconnect, history, replay passed");

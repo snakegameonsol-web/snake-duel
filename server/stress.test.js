@@ -11,6 +11,7 @@ const manager = { accountId: "manager", country: "GB" };
 const counts = { deposit: 0, withdraw: 0, settle: 0, refund: 0, retry: 0 };
 async function run() {
   await store.initialize();
+  f.put("!", "beta", { daily: 1000000 });
   store.register("manager", "manager");
   const original = Date.now;
   let now = original();

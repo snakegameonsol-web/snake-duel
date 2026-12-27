@@ -9,7 +9,10 @@ module.exports = function (waiting, send, createMatch) {
         p.skip.add(pair.find((x) => x !== p).ticket);
       }
     }
-    if (!keep && waiting.includes(c)) waiting.splice(waiting.indexOf(c), 1);
+    if (!keep && waiting.includes(c)) {
+      store.beta.track(c, "Cancelled");
+      waiting.splice(waiting.indexOf(c), 1);
+    }
     if (pair)
       for (const p of pair) if (waiting.includes(p)) send(p, { type: "queue" });
     pump();
@@ -62,6 +65,7 @@ module.exports = function (waiting, send, createMatch) {
     }
     try {
       createMatch(...pair, pair.n);
+      for (const p of pair) store.beta.track(p, "Matched");
     } catch (e) {
       for (const p of pair)
         send(p, {
@@ -104,12 +108,11 @@ module.exports = function (waiting, send, createMatch) {
           Number.isInteger(c.n) &&
             c.n >= store.settings().entry &&
             c.n <= store.settings().maximum &&
-            store
-              .action(c.accountId, { type: "data" })
-              .balances.some((x) => x.currency === c.mode && x.total >= c.n),
+            store.finance.balance(c.accountId, c.mode) >= c.n,
           "Check your entry and test balance.",
         );
       c.waitSince = Date.now();
+      store.beta.track(c, "Requested");
       c.ticket = Symbol();
       c.skip = new Set();
       waiting.push(c);
@@ -118,6 +121,8 @@ module.exports = function (waiting, send, createMatch) {
     },
     reply(c, m) {
       if (!c.offer || m.key !== c.offer.key) return;
+      if (c.accepted && m.accept === true) return;
+      store.beta.track(c, m.accept === true ? "Accepted" : "Declined");
       if (m.accept !== true) return cancel(c, true);
       c.accepted = true;
       if (c.offer.every((x) => x.accepted)) start(c.offer);

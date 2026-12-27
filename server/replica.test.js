@@ -79,11 +79,17 @@ test(
       { accountId: "a", country: "GB" },
       { op: "identity", age: 22, country: "GB", result: "Verified" },
     );
+    store.beta.admit("newbie");
+    store.beta.setControls({ practice: true });
     store.hold("first", "a", "b", "USD", 600);
     await store.pending();
     const code = store.club.identify("a");
     assert.equal(store.club.summary("a").xp, 14);
     const restored = await boot();
+    assert.equal(restored.finance.balance("newbie", "USD"), 10000);
+    assert.ok(restored.beta.stopped("Practice"));
+    restored.beta.admit("newbie");
+    assert.equal(restored.finance.balance("newbie", "GBP"), 10000);
     assert.equal(restored.finance.kyc("a").status, "Verified");
     assert.ok(
       restored.finance.overview().every((x) => !x.difference && !x.broken),

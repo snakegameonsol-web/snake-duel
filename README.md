@@ -78,3 +78,21 @@ Emergency Controls pauses new operations only. Pausing game registration disable
 ### Repeatable tests
 
 From server, run npm test, node browser.test.js, node auth.test.js and node stress.test.js. For the PostgreSQL test install PGlite in an isolated test environment and set PG_TEST=1. Run node load.test.js N separately for N = 100, 200, 300, 400, 500. Only the local in-memory load harness allows 500 loopback connections from one source. The hosted per-network limit remains 150 per minute. Metrics sample the server process. CPU is cumulative process time in seconds. Load tests use synthetic free duels with mock login and no hosted database traffic. The financial test runs in memory with synthetic authenticator time and real settlement logic.
+
+## Phase 6C development
+
+No live cohort has been enrolled as part of deployment. Existing profiles keep their access and balances. New non-admin game profiles receive a one-time 100.00 test grant in each wallet. The default daily 500.00 cap per currency includes gifts, welcome credit and completed deposits, measured on the UTC calendar. Reversals do not reset this cap. Personal limits can lower deposit availability. Corrections, match payouts and refunds are separate. The high-volume test uses a higher isolated cap to exercise the settlement pipeline. The beta tests cover the production default.
+
+### Admin tools
+
+Game Modes independently pauses Single Player, Practice vs Bot, Free Duel (including private games) and Cash Duel. The switches require a fresh authenticator code. Existing games keep their terms. Availability is checked on the server at match creation. The browser remembers the last observed status and announces reactivation on that browser. Maintenance and Emergency Controls also apply.
+
+Beta Management preserves open access by default. Switch to Invite Only to require a beta code after email authentication, or Private for invitations assigned to a specific Supabase Auth user ID. A zero capacity means unlimited places. Capacity counts beta profiles created since this release, across rounds. New rounds expire previous invitations without clearing balances or granting credits again. Existing profiles keep access, including accounts created before invitation mode. Guest solo and practice remain open unless paused. These gates govern game admission, not account creation at the external identity provider. No invitation email is sent automatically.
+
+Archive searches profiles by name or ID and games or receipts by reference or ID. Wallet receipt searches are paged. CSV downloads of receipts contain the current page in cents. Business Dashboard amounts are simulated units. The working database size is local SQLite usage, not hosted billing or provider quotas. Login activity counts one visit per account per UTC day. The fixed 1/7/30-day columns end at the selected end date. Return rate counts accounts seen on multiple days within the selected window. Device shares and country counts use visits. Queue times cover matched public searches. All new visit, connection, duration, personal and queue metrics start at rollout. Daily performance and private session history are not retroactively reconstructed.
+
+Run node browser.test.js --beta for separate mode, reactivation and win/loss checks. Run node browser.test.js and node auth.test.js for the longer multiplayer and mobile flows. The mock accounts, OTP secrets and funds used by these scripts are local fixtures.
+
+### Live testing remains pending
+
+When authorized, collect opt-in feedback from cohorts of 5, 10, 20 and 50. Check mobile and desktop layouts, login and email delivery, wireless handoffs, app backgrounding, sleep, interruptions and reconnection on physical devices. Keep credit-only play visible. Review every disputed payout, unresolved critical issue and resource limit before increasing the group. Record at least 500 credit games, 100 free games and 20 disconnect scenarios. Report sample sizes, completion rate, refund correctness, duplicate settlements, reconciliation by currency and mean satisfaction. Mark insufficient data explicitly. Do not infer hosted capacity from loopback tests.

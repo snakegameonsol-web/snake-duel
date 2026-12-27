@@ -253,7 +253,9 @@ function home() {
 ${choice("solo", "#bbfc56", "⚡", "Single Player", "Practice at your own speed")}
 ${choice("free", "#62b5ff", "⚔", "Free Duel", "Play online and earn points")}
 ${choice("cash", "#ffc867", "◎", "Cash Duel", "Test credits only · No real money")}
+${choice("practice", "#bbfc56", "◇", "Practice vs Bot", "Four levels · No stakes or XP")}
 ${btn("invite", "＋ Invite a friend", "primary")}`;
+  paintModes();
 }
 const back = btn("home", "Back");
 function solo() {
@@ -294,7 +296,7 @@ function outcome(m, single) {
     }[m.reason] ||
     m.reason ||
     "Game ended";
-  let html = `<small>${clockText(s.elapsedSeconds)} · ${s.scores[seat]} fruit</small><h2>Game over</h2><p>${esc(reason)}</p>`;
+  let html = `<small>${clockText(s.elapsedSeconds)} · ${s.scores[seat]} fruit</small><h2 id="verdict" role="status" class="${refund || m.reason === "Run ended" ? "neutral" : single ? (m.reason === "Board filled" ? "won" : "lost") : m.winner == null ? "neutral" : m.winner === seat ? "won" : "lost"}">${refund ? (s.amount ? "Match refunded" : "Match cancelled") : single ? (m.reason === "Run ended" ? "Run ended" : m.reason === "Board filled" ? "You won!" : "You lost") : m.winner == null ? "It's a draw" : m.winner === seat ? "You won!" : "You lost"}</h2><small>${single ? "Single Player" : esc(s.currency.startsWith("Practice") ? s.currency : s.amount ? "Cash Duel" : "Free Duel")} · Game over</small><p>${esc(reason)}</p>`;
   if (s.amount) {
     const credit = refund ? s.amount : m.winner === seat ? s.prize : 0;
     const fee = refund
@@ -345,7 +347,15 @@ function waiting() {
     (room && mode === "Free" ? "Private room" : "Online") +
     "</p>" +
     '<p id="waitTime">Connecting…</p>' +
-    btn("cancel", "Cancel search");
+    btn("cancel", "Cancel search") +
+    '<div id="waitPractice"></div>';
+  setTimeout(() => {
+    if ($("#waitPractice") && busy === "queue")
+      $("#waitPractice").innerHTML = btn(
+        "practiceWait",
+        "Leave queue and practice",
+      );
+  }, 20000);
   const start = Date.now();
   timer = setInterval(() => {
     if ($("#waitTime"))
@@ -384,6 +394,7 @@ function scores(s, animate = false) {
 let registrationPaused = false,
   reconnectClock;
 function receive(m) {
+  if (betaReceive(m)) return;
   if (m.registrationPaused !== undefined)
     registrationPaused = m.registrationPaused;
   if (finReceive(m)) return;
@@ -404,11 +415,22 @@ function receive(m) {
         send("ping", { echo: m.echo });
       break;
     case "welcome":
+      if (
+        !localStorage.duelGuide &&
+        !incoming &&
+        !dialog.open &&
+        !m.authenticated &&
+        !token &&
+        !callbackError
+      ) {
+        localStorage.duelGuide = "seen";
+        guidePage(0);
+      }
       if (incoming && !m.authenticated && !dialog.open)
         login("signin", "Sign in to review your private invitation.");
       ready = true;
       account = m.authenticated;
-      if (account) send("data");
+      if (account) send("data", { compact: true });
       else if (token)
         notify("Email verification or a fresh sign-in is required.");
       break;
@@ -450,7 +472,7 @@ function receive(m) {
       if (!m.club)
         $("#account").textContent = m.profile.icon + " " + m.profile.name;
       if (dialog.open && $("#balances")) wallet();
-      if (dialog.open && $("#admin")) admin();
+      if (dialog.open && $("#admin") && m.admin?.summary) admin();
       if (dialog.open && $("#ranking")) ranking();
       break;
     }
@@ -475,6 +497,7 @@ function receive(m) {
       break;
     case "match_found":
     case "match_resumed":
+      lastRef = m.matchId;
       room = "";
       dialog.close();
       clearInterval(timer);
@@ -545,7 +568,10 @@ function receive(m) {
       );
       panel.innerHTML =
         (m.xp != null ? '<div class="xpGain">+' + m.xp + " XP</div>" : "") +
-        outcome(m, single);
+        outcome(m, single) +
+        betaEnd(m);
+      document.body.classList.remove("playing");
+      document.getElementById("verdict").scrollIntoView({ block: "nearest" });
       if (!single && m.winner === seat && !reduced.matches)
         panel.animate(
           [
@@ -554,7 +580,7 @@ function receive(m) {
           ],
           { duration: 350 },
         );
-      if (account) send("data");
+      if (account) send("data", { compact: true });
       break;
     }
     case "replay":
@@ -590,6 +616,8 @@ function connect() {
     ws.close();
   }
   ready = false;
+  $("#online").textContent =
+    "Connecting… Free server startup may take a moment.";
   ws = new WebSocket(
     (location.protocol === "https:" ? "wss://" : "ws://") +
       location.host +
@@ -601,6 +629,7 @@ function connect() {
       JSON.stringify({
         type: "hello",
         device: (localStorage.duelDevice ||= crypto.randomUUID()),
+        betaCode: sessionStorage.betaCode,
         accessToken: token,
       }),
     );
@@ -640,7 +669,7 @@ function replay(m) {
     $("#seek").value = i;
     const point = (n) => ({ x: n % 25, y: Math.floor(n / 25) });
     scores({
-      skins: f.skins,
+      skins: f.skins || m.frames[0].skins,
       scores: f.s,
       food: f.f === null ? null : point(f.f),
       snakes: f.n.map((x) => ({
@@ -854,6 +883,7 @@ function profile() {
   modal(
     "Profile",
     playerCard(data.club, data.profile.name, data.club.code) +
+      btn("stats", "My statistics") +
       btn("fin:Security", "Security center") +
       btn("person:" + data.club.code, "Public profile") +
       btn("medals", "Achievements") +
@@ -943,7 +973,7 @@ const ticketLine = (x) =>
   `<small>#${x.ticket} · ${esc(x.category)} · ${x.closed ? "Resolved" : "Open"}</small><br>${esc(x.at)} UTC · ${esc(x.id)}<p>${esc(x.ref)} ${esc(x.msg)}</p>${x.reply ? "<strong>Team reply</strong><p>" + esc(x.reply) + "</p>" : ""}`;
 function admin() {
   const a = data?.admin;
-  if (!a) return;
+  if (!a?.summary) return;
   const cfg = data.settings;
   const ticket = (x) =>
     ticketLine(x) +
@@ -1013,6 +1043,7 @@ function admin() {
     "Rankings",
     "Announcements",
     "Social Reports",
+    ...betaTabs,
     ...finTabs,
     "Settings",
   ];
@@ -1021,6 +1052,7 @@ function admin() {
   const special = {
     ...clubAdmin(a),
     ...financePanels(),
+    ...betaPanels(),
     Dashboard: `<div class="metrics">${metric("Players", stats.players) + metric("Matches", stats.matches) + metric("Open tickets", stats.open) + metric("Suspended", stats.suspended) + metric("Refunds", stats.refunds) + metric("Transactions", stats.transactions)}</div><h3>Test revenue</h3><span>${a.revenue.map((x) => x.currency + " " + money(x.total)).join(" · ") || "0.00"}</span><h3>Server</h3><p>${cfg.maintenance ? "New games paused" : "Accepting games"} · ${cfg.fee}% commission</p>${btn("tab:Live Matches", "View live matches")}`,
     "Live Matches":
       '<p id="liveStats">Connecting…</p><canvas width="750" height="750" id="monitor" hidden></canvas><div id="liveList"></div>',
@@ -1127,9 +1159,20 @@ document.addEventListener("click", async (e) => {
   }
   if (
     ["game", "queue", "offer"].includes(busy) &&
-    !["cancel", "accept", "reject", "leave"].includes(a)
+    !["cancel", "accept", "reject", "leave", "practiceWait"].includes(a)
   )
     return notify("Finish your game or cancel matchmaking first.");
+  if (betaClick(a, id)) return;
+  if (a === "cash" && data && !localStorage.cashRules) {
+    if (
+      !confirm(
+        warning() +
+          " You have 15 seconds to reconnect. Leaving forfeits the duel. Continue with simulated credits?",
+      )
+    )
+      return;
+    localStorage.cashRules = "seen";
+  }
   if (finClick(a, id)) return;
   if (clubClick(a, id)) return;
   if (pages[a]) return modal(el.textContent, "<p>" + pages[a] + "</p>");
@@ -1224,7 +1267,7 @@ document.addEventListener("click", async (e) => {
       break;
     case "wallet":
       wallet();
-      send("data");
+      send("data", { compact: true });
       break;
     case "account":
       profile();
@@ -1269,7 +1312,8 @@ document.addEventListener("click", async (e) => {
     case "settings":
       modal(
         "Settings",
-        btn("sound", "Sound " + (sound ? "on" : "off")) +
+        btn("guide", "How to play") +
+          btn("sound", "Sound " + (sound ? "on" : "off")) +
           '<label>Mobile controls<select id="hand">' +
           ["center", "left", "right", "swipe"]
             .map(
@@ -1316,7 +1360,7 @@ document.addEventListener("click", async (e) => {
         "Support",
         `<label>Topic<select id="topic"><option>Support</option><option>Report</option><option>Dispute</option></select></label><div id="dispute" hidden><label>Match<select id="ref">${data.history.map((x) => `<option value="${esc(x.ref)}">${esc(x.at + " · " + x.opponent + " · " + x.result)}</option>`).join("")}</select></label></div><label>Message to the site team<textarea maxlength="500" id="msg"></textarea></label>${btn("ticket", "Send message", "lime")}<h3>My tickets</h3><div id="myTickets">${lines(data.inbox, ticketLine)}</div>`,
       );
-      send("data");
+      send("data", { compact: true });
       $("#topic").onchange = () =>
         ($("#dispute").hidden = $("#topic").value !== "Dispute");
       break;
@@ -1351,7 +1395,7 @@ document.addEventListener("click", async (e) => {
     case "admin":
       adminPage = "Dashboard";
       adminQuery = "";
-      admin();
+      modal("Admin panel", '<div id="admin">Loading management tools…</div>');
       send("data");
       break;
     case "player":
@@ -1367,6 +1411,7 @@ document.addEventListener("click", async (e) => {
     case "tab":
       watching = "";
       adminPage = id;
+      if (betaTabs.includes(id)) betaOpen(id);
       adminQuery = "";
       admin();
       break;
