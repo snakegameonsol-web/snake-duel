@@ -800,9 +800,18 @@ function login(mode = "signin", message = "", address = "") {
   };
   const emailField =
     '<label>Email address<input id="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="you@example.com" required></label>';
-  const passwordField = `<label>${reset ? "New password" : "Password"}<input id="password" type="password" autocomplete="${signup || reset ? "new-password" : "current-password"}" ${signup || reset ? 'minlength="8" placeholder="At least 8 characters"' : 'placeholder="Enter your password"'} required></label>`;
-  const confirmField =
-    '<label>Confirm password<input id="confirm" type="password" autocomplete="new-password" required></label>';
+  const secretField = (id, label, attributes) => `<label for="${id}">${label}</label>
+    <div class="secretField">
+      <input id="${id}" type="password" ${attributes} required spellcheck="false" autocapitalize="none">
+      <button type="button" class="eye" aria-controls="${id}" aria-label="Show ${label.toLowerCase()}">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3.1"/><path class="slash" d="M3 3L21 21"/>
+        </svg>
+      </button>
+    </div>`;
+  const passwordField = secretField("password", reset ? "New password" : "Password",
+    signup || reset ? 'autocomplete="new-password" minlength="8" placeholder="At least 8 characters"' : 'autocomplete="current-password" placeholder="Enter your password"');
+  const confirmField = secretField("confirm", "Confirm password", 'autocomplete="new-password"');
   const links = {
     signin:
       'New to Snake Duel? <button type="button" data-view="signup">Sign up</button>',
@@ -836,6 +845,18 @@ function login(mode = "signin", message = "", address = "") {
   form.setAttribute("aria-labelledby", "accountHeading");
   if (!reset) $("#email").value = address;
   status.textContent = message;
+  for (const eye of form.querySelectorAll(".eye")) {
+    const field = eye.previousElementSibling;
+    const name = field.id === "confirm" ? "confirmation password" : field.labels[0].textContent.toLowerCase();
+    const toggle = (show) => {
+      field.type = show ? "text" : "password";
+      eye.setAttribute("aria-label", (show ? "Hide " : "Show ") + name);
+    };
+    toggle(false);
+    eye.onmousedown = (event) => event.preventDefault();
+    eye.onclick = () => toggle(field.type === "password");
+    form.addEventListener("submit", () => toggle(false));
+  }
   form
     .querySelectorAll("[data-view]")
     .forEach(
@@ -921,7 +942,7 @@ function login(mode = "signin", message = "", address = "") {
         return;
       }
       form
-        .querySelectorAll('input[type="password"]')
+        .querySelectorAll(".secretField input")
         .forEach((field) => (field.value = ""));
       status.textContent = forgot
         ? "If this account exists, check your inbox and spam for a reset link."

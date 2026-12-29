@@ -424,6 +424,33 @@ dialog:has(#login) .close {
   color: #bbfc56;
   font-size: 15px;
 }
+#login .secretField {
+  display: grid;
+  align-items: center;
+  margin-top: 6px;
+}
+#login .secretField input, #login button.eye {
+  grid-area: 1 / 1;
+}
+#login .secretField input {
+  margin: 0;
+  padding-right: 50px;
+  min-width: 0;
+}
+#login .secretField input::-ms-reveal { display: none; }
+#login button.eye:not(.primary) {
+  position: relative;
+  justify-self: end;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 44px;
+  margin-right: 2px;
+  padding: 0;
+  color: #b7c5df;
+}
+#login button.eye:is(:hover, :focus-visible), #login input[type="text"] + .eye { color: #bbfc56; }
+#login input[type="password"] + .eye .slash { display: none; }
 #login .forgot {
   display: block;
   margin: 3px 0 0 auto;
