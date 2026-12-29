@@ -79,8 +79,17 @@ function updateClub(c) {
         ],
         { duration: 350 },
       );
-  } else if (c.mail[0] && !c.mail[0].read && c.mail[0].at !== old?.mail[0]?.at)
+  } else if (
+    c.mail[0] &&
+    !c.mail[0].read &&
+    c.mail[0].at !== old?.mail[0]?.at
+  ) {
+    if (old)
+      arcadeFX.cue(
+        /invit|challenge/i.test(c.mail[0].text) ? "invite" : "notice",
+      );
     notify(c.mail[0].text);
+  }
   if (dialog.open && $("#community") && clubPage !== "report")
     openClub(clubPage);
 }
@@ -234,21 +243,7 @@ function openClub(view, code) {
     document.querySelectorAll(".item canvas").forEach((el) => {
       const g = el.getContext("2d");
       for (let i = 0; i < 2; i++) {
-        g.save();
-        g.scale(1.55, 1.55);
-        const body = Array.from({ length: 6 }, (_, j) => ({
-          x: 5.9 - j,
-          y: i ? 1.35 : 0.2,
-        }));
-        g.strokeStyle = i ? "#ff465f" : "#249aff";
-        g.lineWidth = 20;
-        g.lineCap = "round";
-        g.beginPath();
-        g.moveTo(42, body[0].y * 30 + 15);
-        g.lineTo(192, body[0].y * 30 + 15);
-        g.stroke();
-        pattern(g, body, el.getAttribute("aria-label").split(" ")[0], i);
-        g.restore();
+        arcadeArt.sample(g, el.getAttribute("aria-label").split(" ")[0], i);
       }
     });
     return;
@@ -387,7 +382,7 @@ function directoryResult(m) {
       "<p>Search by name or player ID to add your first friend.</p>";
 }
 function pattern(g, body, skin, i) {
-  if (!skin || skin === "Classic") return;
+  if (!skin || skin === "Classic" || arcadeArt.scales(g, body, skin, i)) return;
   g.save();
   g.lineWidth = 2.5;
   body.slice(1).forEach(({ x, y }, j) => {
@@ -411,19 +406,6 @@ function pattern(g, body, skin, i) {
       case "Crystal":
         g.rotate(Math.PI / 4);
         g.fillRect(-5, -5, 10, 10);
-        break;
-      case "Electric":
-        g.moveTo(-7, 4);
-        g.lineTo(1, -7);
-        g.lineTo(-1, 6);
-        g.lineTo(7, -4);
-        break;
-      case "Dragon":
-        for (let a = -6; a <= 6; a += 6) {
-          g.moveTo(a - 4, -6);
-          g.lineTo(a, 3);
-          g.lineTo(a + 4, -6);
-        }
         break;
       case "Cyber":
         g.strokeRect(-6, -6, 12, 12);

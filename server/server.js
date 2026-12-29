@@ -247,6 +247,7 @@ const server = http.createServer((request, response) => {
     "/beta.js": "beta.js",
     "/finance.js": "finance.js",
     "/club.js": "club.js",
+    "/arcade.js": "arcade.js",
     "/arenas.js": "arenas.js",
     "/game.js": "game.js",
     "/style.css": "style.css",

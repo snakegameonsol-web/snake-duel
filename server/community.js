@@ -10,7 +10,14 @@ const skins = [
   "Cyber",
   "Galaxy",
   "Legendary",
-].map((name, i) => ({ name, level: [1, 5, 10, 20, 30, 40, 50, 75, 100][i] }));
+]
+  .map((name, i) => ({ name, level: [1, 5, 10, 20, 30, 40, 50, 75, 100][i] }))
+  .concat(
+    ["Fire", "Ice", "Diamond", "Rainbow", "Royal", "Shadow"].map((name) => ({
+      name,
+      level: 1,
+    })),
+  );
 const medals = [
   ["First Victory", "wins", 1],
   ["On Fire", "best", 5],

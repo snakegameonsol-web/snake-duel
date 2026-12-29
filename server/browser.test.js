@@ -97,6 +97,45 @@ async function test() {
       return p;
     }
     const click = (p, a) => p.click('[data-a="' + a + '"]:visible');
+    if (process.argv.includes("--arcade")) {
+      const p = await open("", 390);
+      await click(p, "settings");
+      await p.click("#effectsToggle");
+      await p.fill("#duelVolume", "24");
+      assert.equal(await p.textContent("#volumeLabel"), "24%");
+      assert.equal(await p.evaluate(() => arcadeFX.enabled()), false);
+      await p.click("#effectsToggle");
+      await click(p, "sound");
+      assert.equal(await p.evaluate(() => sound), false);
+      await click(p, "sound");
+      await click(p, "close");
+      await click(p, "solo");
+      await click(p, "play");
+      await p.waitForSelector("#clock");
+      await p.waitForFunction(
+        () => document.querySelector(".bigFX")?.textContent === "GO!",
+      );
+      const effects = await p.evaluate(() => {
+        const old = { scores: [0], speedMultipliers: [1] };
+        arcadeFX.update(old, {
+          ...previous,
+          scores: [1],
+          speedMultipliers: [1.08],
+        });
+        return Array.from(
+          document.querySelectorAll(".arcadeFX"),
+          (el) => el.textContent,
+        );
+      });
+      assert(effects.includes("+1"));
+      await p.waitForSelector("#verdict");
+      assert.equal(await p.textContent("#verdict"), "You lost");
+      await p.emulateMedia({ reducedMotion: "reduce" });
+      assert.equal(await p.evaluate(() => arcadeFX.enabled()), false);
+      assert.deepEqual(errors, []);
+      console.log("Volume, mute, reduced motion, GO, fruit and verdict passed");
+      return;
+    }
     if (process.argv.includes("--arenas")) {
       const page = await open("", 1280);
       const samples = [
@@ -579,7 +618,9 @@ async function test() {
     for (const p of [a, c]) await click(p, "home");
     await click(c, "skins");
     await c.waitForSelector(".item canvas");
-    assert.equal(await c.locator(".item").count(), 9);
+    assert.equal(await c.locator(".item").count(), 15);
+    await click(c, "equip:Fire");
+    await c.waitForFunction(() => data.club.skin === "Fire");
     await click(c, "close");
     await c.click("#dock [data-a=leaders]");
     await c.waitForSelector("#period");

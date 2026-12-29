@@ -1418,3 +1418,40 @@ footer {
     padding: 4px;
   }
 }
+
+.board {
+  overflow: clip;
+}
+.arcadeFX {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  font: 900 clamp(15px, 2vw, 24px) system-ui;
+  text-shadow:
+    0 2px 4px #001428,
+    0 0 3px black;
+}
+.arcadeFX.bigFX {
+  font-size: clamp(23px, 4.2vw, 52px);
+  letter-spacing: 0.04em;
+}
+.arcadeFX.ringFX {
+  width: 4%;
+  aspect-ratio: 1;
+  border: 2px solid;
+  border-radius: 50%;
+}
+#overlay {
+  z-index: 1;
+}
+body.playing #overlay {
+  color: #d3ff86;
+  font: 900 clamp(24px, 4vw, 46px) system-ui;
+  border-color: #baff6680;
+}
+#duelVolume {
+  accent-color: #bcff4b;
+}
+#effectsToggle {
+  margin-bottom: 12px;
+}

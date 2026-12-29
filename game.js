@@ -28,8 +28,7 @@ let ws,
   room = "",
   incoming = new URLSearchParams(location.search).get("invite") || "",
   sound = localStorage.sound !== "off",
-  audio,
-  lastScore = 0;
+  audio;
 const callbackError =
   new URLSearchParams(location.hash.slice(1)).get("error_code") ||
   new URLSearchParams(location.search).get("error_code");
@@ -54,17 +53,6 @@ function modal(title, html) {
 function send(type, params = {}) {
   if (!ready) return notify("Waiting for the server. Please try again.");
   ws.send(JSON.stringify({ type, ...params }));
-}
-function beep(f) {
-  if (!sound || !audio) return;
-  const o = audio.createOscillator(),
-    g = audio.createGain();
-  o.frequency.value = f;
-  g.gain.value = 0.07;
-  g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.16);
-  o.connect(g).connect(audio.destination);
-  o.start();
-  o.stop(audio.currentTime + 0.17);
 }
 let frameId, previous;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -170,27 +158,10 @@ function draw(state, ctx = canvas.getContext("2d")) {
     ctx.save();
     ctx.translate(x * 30 + 15, y * 30 + 15);
     ctx.rotate(Math.atan2(d.y, d.x));
-    for (const a of [-7, 7]) {
-      ctx.fillStyle = "white";
-      ctx.beginPath();
-      ctx.arc(6, a, 5, 0, 7);
-      ctx.fill();
-      ctx.fillStyle = "#051224";
-      ctx.beginPath();
-      ctx.arc(8, a, 2.8, 0, 7);
-      ctx.fill();
-    }
+    arcadeArt.face(ctx, state.skins?.[i], i);
     ctx.restore();
   });
-  if (state.food) {
-    const { x, y } = state.food;
-    ctx.shadowColor = "#bcff4b";
-    ctx.shadowBlur = 22;
-    tile(x, y, "#bcff4b", 2, 14);
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = "white";
-    ctx.fillRect(x * 30 + 8, y * 30 + 7, 6, 5);
-  }
+  if (state.food) arcadeArt.fruit(ctx, state);
 }
 function showArena(event) {
   const modeButton = event.target.closest("button.mode");
@@ -273,6 +244,7 @@ function privatePrompt(code, guest) {
   );
 }
 function home() {
+  arcadeFX.clear();
   room = "";
   clearInterval(timer);
   busy = "";
@@ -453,8 +425,7 @@ function scores(s, animate = false) {
     }
   });
   if (s.scores.length === 1) $("#red").textContent = "Solo";
-  if (s.scores[seat] > lastScore) beep(750);
-  lastScore = s.scores[seat];
+  if (animate && busy === "game") arcadeFX.update(previous, s);
   paint(s, animate);
 }
 let registrationPaused = false,
@@ -546,6 +517,7 @@ function receive(m) {
       directoryResult(m);
       break;
     case "notice":
+      arcadeFX.cue(/invit|challenge/i.test(m.text) ? "invite" : "notice");
       notify(m.text);
       break;
     case "clubUpdate":
@@ -587,6 +559,7 @@ function receive(m) {
       waiting();
       break;
     case "offer":
+      arcadeFX.cue("offer");
       showOffer(m);
       break;
     case "queue_cancelled":
@@ -603,7 +576,8 @@ function receive(m) {
       busy = "game";
       mode = m.mode;
       seat = m.playerIndex;
-      lastScore = 0;
+      arcadeFX.clear();
+      if (m.type === "match_found") arcadeFX.cue("offer");
       document.body.classList.add("playing");
       $("#pad").hidden = false;
       panel.innerHTML = `<small>${m.state.timed ? "Cash Sprint · " : ""}${esc(mode)} / LIVE · <span id="clock">00:00</span></small><div id="telemetry"></div>${m.state.amount ? `<p>Entry · ${money(m.state.amount)} &nbsp; Prize · ${money(m.state.prize)}</p>` : ""}<h2 style="color:${seat ? "#ff667c" : "#59b2ff"}">You are ${seat ? "Red" : "Blue"}</h2><p>${m.players.map((p) => esc(p.name)).join(" vs ")}</p>${btn("leave", m.players.length === 1 ? "End run" : "Forfeit duel")}`;
@@ -619,7 +593,15 @@ function receive(m) {
       break;
     case "countdown":
       overlay(m.seconds);
-      beep(380);
+      arcadeFX.cue("countdown");
+      if (arcadeFX.enabled())
+        $("#overlay").animate(
+          [
+            { opacity: 0.45, filter: "brightness(2)" },
+            { opacity: 1, filter: "brightness(1)" },
+          ],
+          { duration: 390 },
+        );
       break;
     case "match_start":
     case "state":
@@ -627,6 +609,10 @@ function receive(m) {
       clearInterval(reconnectClock);
       overlay();
       if (m.state) scores(m.state, m.type === "state");
+      if (m.type === "match_start") {
+        arcadeFX.pop("GO!", 12, 10, "#cdff67", true);
+        arcadeFX.cue("go");
+      }
       break;
     case "opponent_disconnected":
       clearInterval(reconnectClock);
@@ -663,8 +649,8 @@ function receive(m) {
       overlay(verdict.textContent);
       panel.insertAdjacentHTML("beforeend", betaEnd(m));
       scores(m.state);
-      beep(160);
-      if (!single && m.winner === seat && !reduced.matches)
+      arcadeFX.result(m.state, verdict.className);
+      if (!single && m.winner === seat && arcadeFX.enabled())
         panel.animate(
           [
             { transform: "translateY(12px)", opacity: 0.5 },
@@ -1354,10 +1340,6 @@ document.addEventListener("click", async (e) => {
   if (["play", "free", "search"].includes(a)) {
     if (!ready) return notify("Waiting for connection.");
     clearInterval(timer);
-    if (window.AudioContext && sound) {
-      audio ??= new AudioContext();
-      audio.resume();
-    }
     if (a === "play") {
       mode = $("#difficulty").value;
       send("solo", { mode });
@@ -1478,6 +1460,7 @@ document.addEventListener("click", async (e) => {
         "Settings",
         btn("guide", "How to play") +
           btn("sound", "Sound " + (sound ? "on" : "off")) +
+          arcadeFX.controls() +
           '<label>Mobile controls<select id="hand">' +
           ["center", "left", "right", "swipe"]
             .map(
@@ -1504,6 +1487,7 @@ document.addEventListener("click", async (e) => {
           '"></label>' +
           "<p>Move with arrow keys, WASD or swipe across the board.</p>",
       );
+      arcadeFX.settings();
       for (const k of ["padSize", "padOpacity"])
         $("#" + k).oninput = (e) => {
           localStorage[k] = e.target.value;
@@ -1516,6 +1500,7 @@ document.addEventListener("click", async (e) => {
       break;
     case "sound":
       sound = !sound;
+      arcadeFX.toggleSound();
       localStorage.sound = sound ? "on" : "off";
       el.textContent = "Sound " + localStorage.sound;
       break;
