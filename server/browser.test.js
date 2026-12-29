@@ -97,6 +97,72 @@ async function test() {
       return p;
     }
     const click = (p, a) => p.click('[data-a="' + a + '"]:visible');
+    if (process.argv.includes("--speed")) {
+      const a = await open("alpha", 1200);
+      await click(a, "account");
+      await click(a, "admin");
+      await click(a, "tab:Snake Speed");
+      await a.setViewportSize({ width: 390, height: 844 });
+      assert(
+        await a
+          .locator("#speedForm")
+          .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      );
+      await a.fill("[name=Normalstart]", "1.25");
+      await a.fill("[name=Normalmax]", "1");
+      await click(a, "saveSpeed");
+      assert.match(await a.textContent("#speedMessage"), /Maximum speed/);
+      await a.fill("[name=Normalmax]", "2.13");
+      await a.setViewportSize({ width: 1200, height: 850 });
+      await a.fill("#speedOTP", testOTP.generate());
+      await click(a, "saveSpeed");
+      await a
+        .waitForFunction(
+          () =>
+            document
+              .querySelector("#speedMessage")
+              ?.textContent.includes("saved"),
+          null,
+          { timeout: 5000 },
+        )
+        .catch(async (e) => {
+          throw Error(await a.textContent("article"));
+        });
+      await click(a, "tab:Dashboard");
+      await click(a, "tab:Snake Speed");
+      assert.equal(await a.inputValue("[name=Normalstart]"), "1.25");
+      await click(a, "close");
+      await click(a, "solo");
+      await click(a, "play");
+      await a.waitForSelector("#blue .snakeSpeed");
+      assert.equal(await a.textContent("#blue .snakeSpeed"), "1.25x");
+      // Simulate loss of the last packet, then block the optional feedback counter.
+      await a.evaluate(() => {
+        const handle = receive;
+        receive = (m) => {
+          if (m.type === "match_over") {
+            receive = handle;
+            ws.close();
+            return;
+          }
+          handle(m);
+        };
+        const original = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key === "betaGames") throw Error("disabled");
+          return original.call(this, key, value);
+        };
+      });
+      await a.waitForSelector("#verdict", { timeout: 15000 });
+      assert.equal(await a.textContent("#overlay"), "You lost");
+      await a.evaluate(() => ws.close());
+      await a.waitForFunction(() => !ready);
+      await a.waitForFunction(() => ready);
+      assert.equal(await a.textContent("#verdict"), "You lost");
+      assert.deepEqual(errors, []);
+      console.log("Speed settings and result persistence passed");
+      return;
+    }
     if (ui) {
       const a = await open("alpha", 1536);
       for (const width of [1536, 1280, 1024, 390]) {
@@ -382,8 +448,8 @@ async function test() {
       await c.waitForSelector("[data-a=leave]");
       c.on("dialog", (d) => d.accept());
       await click(c, "leave");
-      await a.getByText("You won!", { exact: true }).waitFor();
-      await c.getByText("You lost", { exact: true }).waitFor();
+      await a.locator("#overlay").filter({ hasText: "You won!" }).waitFor();
+      await c.locator("#overlay").filter({ hasText: "You lost" }).waitFor();
       assert.deepEqual(errors, []);
       console.log(
         "Mode controls, offline reactivation, feedback, diagnostics, history and Free Duel win/loss passed",
@@ -402,6 +468,10 @@ async function test() {
     await click(g, "botStart");
     await g.waitForSelector("[data-a=leave]");
     await g.waitForSelector("#verdict");
+    assert.equal(
+      await g.textContent("#overlay"),
+      await g.textContent("#verdict"),
+    );
     console.log("Guest solo and expert bot results passed");
     const a = await open("alpha", 1280),
       c = await open("beta", 375);
@@ -484,7 +554,7 @@ async function test() {
     await a.waitForSelector("[data-a=leave]");
     c.on("dialog", (d) => d.accept());
     await click(c, "leave");
-    await a.getByText("Victory", { exact: true }).waitFor();
+    await a.locator("#overlay").filter({ hasText: "You won!" }).waitFor();
     assert.equal(await a.textContent("#verdict"), "You won!");
     assert.equal(await c.textContent("#verdict"), "You lost");
     await click(a, "again");
@@ -503,8 +573,8 @@ async function test() {
       a.context().setOffline(false),
       c.context().setOffline(false),
     ]);
-    await a.getByText("Refunded", { exact: true }).waitFor();
-    await c.getByText("Refunded", { exact: true }).waitFor();
+    await a.locator("#overlay").filter({ hasText: "Match refunded" }).waitFor();
+    await c.locator("#overlay").filter({ hasText: "Match refunded" }).waitFor();
     console.log("Mutual rematch and double disconnect refund passed");
     await click(a, "home");
     await click(a, "wallet");
@@ -518,7 +588,7 @@ async function test() {
     await click(c, "search");
     await click(a, "accept");
     await click(c, "accept");
-    await a.getByText("Draw", { exact: true }).waitFor();
+    await a.locator("#overlay").filter({ hasText: "It's a draw" }).waitFor();
     await click(a, "home");
     await click(a, "account");
     await click(a, "admin");

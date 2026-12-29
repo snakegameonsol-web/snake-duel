@@ -222,6 +222,37 @@ module.exports = ({
       return { section, saved: true };
     }
     check(admin(id));
+    if (section === "Snake Speed") {
+      const speed = require("./movement");
+      const current = get("!", "speedProfiles", {
+        revision: 0,
+        profiles: speed.defaults,
+      });
+      if (m.action) {
+        check(
+          m.action === "saveSpeed" && m.revision === current.revision,
+          "Reload Snake Speed and try again.",
+        );
+        const profiles = speed.validate(m.profiles);
+        check(
+          typeof m.code === "string" && /^[0-9]{6}$/.test(m.code),
+          "Enter a fresh six-digit authenticator code.",
+        );
+        f.security.validate(client, m.code);
+        current.profiles = profiles;
+        current.revision++;
+        atomic(() => {
+          put("!", "speedProfiles", current);
+          audit(id, "Snake speed updated", JSON.stringify(profiles));
+        });
+      }
+      return {
+        section,
+        ...current,
+        bases: speed.bases,
+        speedSaved: !!m.action,
+      };
+    }
     if (section === "Launch Readiness")
       return { section, checks: insights.readiness() };
     if (section === "Activity Trends") return { section, ...insights.trends() };

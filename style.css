@@ -149,7 +149,8 @@ dialog,
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   gap: 6px;
 }
-.snakeName, .snakeStats {
+.snakeName,
+.snakeStats {
   white-space: nowrap;
 }
 .snakeStats {
@@ -161,13 +162,19 @@ dialog,
 }
 .snakeSpeed {
   padding: 3px 6px;
-  font: 700 14px/1.15 ui-monospace, monospace;
+  font:
+    700 14px/1.15 ui-monospace,
+    monospace;
   border-radius: 7px;
   background: color-mix(in srgb, currentColor 13%, transparent);
 }
 @container (max-width: 490px) {
-  .snakeName { display: block; }
-  .snakeStats { margin: 3px 0 0; }
+  .snakeName {
+    display: block;
+  }
+  .snakeStats {
+    margin: 3px 0 0;
+  }
 }
 #blue {
   color: #59b2ff;
@@ -455,7 +462,8 @@ dialog:has(#login) .close {
   align-items: center;
   margin-top: 6px;
 }
-#login .secretField input, #login button.eye {
+#login .secretField input,
+#login button.eye {
   grid-area: 1 / 1;
 }
 #login .secretField input {
@@ -463,7 +471,9 @@ dialog:has(#login) .close {
   padding-right: 50px;
   min-width: 0;
 }
-#login .secretField input::-ms-reveal { display: none; }
+#login .secretField input::-ms-reveal {
+  display: none;
+}
 #login button.eye:not(.primary) {
   position: relative;
   justify-self: end;
@@ -475,8 +485,13 @@ dialog:has(#login) .close {
   padding: 0;
   color: #b7c5df;
 }
-#login button.eye:is(:hover, :focus-visible), #login input[type="text"] + .eye { color: #bbfc56; }
-#login input[type="password"] + .eye .slash { display: none; }
+#login button.eye:is(:hover, :focus-visible),
+#login input[type="text"] + .eye {
+  color: #bbfc56;
+}
+#login input[type="password"] + .eye .slash {
+  display: none;
+}
 #login .forgot {
   display: block;
   margin: 3px 0 0 auto;
@@ -1364,4 +1379,42 @@ footer {
 }
 .workspace:has(.availabilityGrid) button.primary {
   margin: 4px 0;
+}
+
+#speedForm fieldset {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+  margin: 12px 0;
+  border: 1px solid #344762;
+  border-radius: 12px;
+  padding: 12px;
+}
+#speedForm legend {
+  color: #baff55;
+  padding: 0 6px;
+  font-weight: 700;
+}
+#speedForm label,
+#speedForm input {
+  min-width: 0;
+  width: 100%;
+}
+#speedForm input {
+  padding: 8px;
+}
+#speedOTP {
+  display: block;
+  margin: 8px 0 14px;
+}
+@media (max-width: 540px) {
+  #speedForm fieldset {
+    gap: 5px;
+    padding: 8px;
+    align-items: end;
+  }
+  #speedForm input {
+    padding: 4px;
+  }
 }

@@ -77,3 +77,51 @@ test("Sprint keeps the other snake still until its deadline and preserves its qu
   assert.deepEqual(movement.due(match, 5001), [false, false]);
   assert.deepEqual(movement.due(match, 5148), [true, true]);
 });
+
+test("Each speed profile applies to new games only, with separate score and cap per snake", () => {
+  for (const [key, options] of Object.entries({
+    Easy: { solo: true, mode: "Easy" },
+    Normal: { solo: true, mode: "Normal" },
+    Hard: { solo: true, mode: "Hard" },
+    free: {},
+    paid: { amount: 600 },
+    timed: { amount: 600, timed: true },
+    practice: { bot: "Expert" },
+  })) {
+    const profiles = movement.validate({
+      ...movement.defaults,
+      [key]: { start: 1.25, growth: 10, max: 1.5 },
+    });
+    const m = { ...options, scores: [0, 1] };
+    m.speedProfile = movement.profile(m, profiles);
+    profiles[key].start = 1;
+    const base = movement.bases[key];
+    assert.equal(movement.interval(m, 0), base / 1.25);
+    assert.equal(movement.interval(m, 1), base / 1.375);
+    assert.equal(movement.multiplier(m, 0), 1.25);
+    m.scores[1] = 1000;
+    assert.equal(movement.multiplier(m, 1), 1.5);
+    assert.equal(movement.interval(m, 1), base / 1.5);
+    assert.equal(movement.profile(m, profiles).start, 1);
+  }
+});
+test("Speed editor rejects incomplete, unbounded and inconsistent rules", () => {
+  assert.throws(() => movement.validate({}));
+  for (const bad of [
+    { start: 0 },
+    { max: 0.99 },
+    { growth: -1 },
+    { growth: 101 },
+    { growth: NaN },
+    { max: 3.21 },
+    { max: null },
+    { start: 1.001 },
+  ]) {
+    assert.throws(() =>
+      movement.validate({
+        ...movement.defaults,
+        paid: { ...movement.defaults.paid, ...bad },
+      }),
+    );
+  }
+});

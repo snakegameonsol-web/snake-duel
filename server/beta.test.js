@@ -12,6 +12,22 @@ test("Admission preserves legacy balances, grants once, supports one-time invita
   await s.initialize();
   s.register("legacy", "Legacy");
   s.register("boss", "Admin");
+  const view = { section: "Snake Speed" };
+  const boss = { accountId: "boss" };
+  assert.throws(() => b.handle({ accountId: "legacy" }, view));
+  const initial = b.handle(boss, view);
+  assert.equal(initial.profiles.timed.growth, 8);
+  const update = {
+    ...view,
+    action: "saveSpeed",
+    revision: initial.revision,
+    profiles: initial.profiles,
+  };
+  assert.throws(() => b.handle(boss, update));
+  assert.throws(() =>
+    b.handle(boss, { ...update, revision: initial.revision + 1 }),
+  );
+  assert.deepEqual(b.handle(boss, view), initial);
   f.put("!", "beta", {
     access: "Invite Only",
     capacity: 2,

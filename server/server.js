@@ -634,6 +634,10 @@ function createMatch(first, second, amount) {
   if (match.bot) match.accountIds.pop();
   match.solo = !second;
   match.mode = first.mode;
+  match.speedProfile = movement.profile(
+    match,
+    store.finance.get("!", "speedProfiles", {}).profiles,
+  );
   match.private = !!second && !!first.room;
   match.room = match.private ? first.room : "";
   match.skins = match.accountIds.map((id) => store.club.skin(id));
@@ -870,11 +874,13 @@ function tickMatch(match) {
   if (!match.food)
     finishMatch(
       match,
-      match.scores[0] === match.scores[1]
-        ? null
-        : match.scores[0] > match.scores[1]
-          ? 0
-          : 1,
+      match.solo
+        ? 0
+        : match.scores[0] === match.scores[1]
+          ? null
+          : match.scores[0] > match.scores[1]
+            ? 0
+            : 1,
     );
 }
 function sendFrame(match) {
@@ -991,6 +997,17 @@ function finishMatch(match, winner, options = {}) {
   match.players.forEach((player, index) => {
     player.match = null;
     player.playerIndex = null;
+    if (player.accountId)
+      rememberExpiredSession(player.playerId, {
+        type: "match_expired",
+        ref: match.id,
+        playerIndex: index,
+        winner,
+        state,
+        reason: match.reason,
+        cancelled: options.cancelled,
+        xp: match.xp?.[index],
+      });
     if (options.forfeitIndex !== undefined && index !== options.forfeitIndex) {
       send(player, {
         type: "opponent_left",
@@ -1319,11 +1336,18 @@ function welcome(client, auth) {
   )
     return;
   const expired = expiredSessions.get(client.playerId);
-  if (expired && expired.expiresAt > Date.now()) {
+  if (
+    expired &&
+    (!expired.ref || expired.ref === client.resumeMatch) &&
+    expired.expiresAt > Date.now()
+  ) {
     clearTimeout(expired.timer);
     expiredSessions.delete(client.playerId);
     send(client, {
       type: expired.type,
+      ref: expired.ref,
+      cancelled: expired.cancelled,
+      xp: expired.xp,
       winner: expired.winner,
       playerIndex: expired.playerIndex,
       state: expired.state,

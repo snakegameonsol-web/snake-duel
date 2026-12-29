@@ -438,12 +438,15 @@ function scores(s, animate = false) {
       return;
     }
     if (!side.firstElementChild) {
-      side.innerHTML = '<span class="snakeName"></span><span class="snakeStats"><span></span><span class="snakeSpeed" title="Current speed"></span></span>';
+      side.innerHTML =
+        '<span class="snakeName"></span><span class="snakeStats"><span></span><span class="snakeSpeed" title="Current speed"></span></span>';
     }
     const stats = side.lastElementChild;
     const value = speed.toFixed(2) + "x";
-    if (side.firstElementChild.textContent !== name) side.firstElementChild.textContent = name;
-    if (stats.firstElementChild.textContent !== String(points)) stats.firstElementChild.textContent = points;
+    if (side.firstElementChild.textContent !== name)
+      side.firstElementChild.textContent = name;
+    if (stats.firstElementChild.textContent !== String(points))
+      stats.firstElementChild.textContent = points;
     if (stats.lastElementChild.textContent !== value) {
       stats.lastElementChild.textContent = value;
       stats.lastElementChild.setAttribute("aria-label", "Speed " + value);
@@ -456,7 +459,29 @@ function scores(s, animate = false) {
 }
 let registrationPaused = false,
   reconnectClock;
+let pendingMatch = "";
+try {
+  pendingMatch = sessionStorage.pendingMatch || "";
+} catch {}
+function rememberMatch(ref) {
+  pendingMatch = ref;
+  try {
+    sessionStorage.pendingMatch = ref;
+  } catch {}
+}
 function receive(m) {
+  if (m.type === "resume_unavailable") rememberMatch("");
+  if (
+    busy === "result" &&
+    [
+      "countdown",
+      "state",
+      "match_start",
+      "opponent_disconnected",
+      "opponent_reconnected",
+    ].includes(m.type)
+  )
+    return;
   if (betaReceive(m)) return;
   if (m.registrationPaused !== undefined)
     registrationPaused = m.registrationPaused;
@@ -565,11 +590,13 @@ function receive(m) {
       showOffer(m);
       break;
     case "queue_cancelled":
-      home();
+      if (busy !== "result") home();
       break;
     case "match_found":
     case "match_resumed":
+      clearInterval(reconnectClock);
       lastRef = m.matchId;
+      rememberMatch(account ? lastRef : "");
       room = "";
       dialog.close();
       clearInterval(timer);
@@ -620,30 +647,23 @@ function receive(m) {
     case "opponent_left":
     case "match_expired": {
       seat = m.playerIndex ?? seat;
-      scores(m.state);
-      beep(160);
+      clearInterval(reconnectClock);
+      clearInterval(timer);
+      rememberMatch("");
+      if (m.ref) lastRef = m.ref;
       busy = "result";
       $("#pad").hidden = true;
       const single = m.state.snakes.length === 1;
-      overlay(
-        single
-          ? "Score · " + m.state.scores[0]
-          : m.cancelled || m.reason === "both_disconnected"
-            ? m.state.amount
-              ? "Refunded"
-              : "Cancelled"
-            : m.winner === null
-              ? "Draw"
-              : m.winner === seat
-                ? "Victory"
-                : "Defeat",
-      );
       panel.innerHTML =
         (m.xp != null ? '<div class="xpGain">+' + m.xp + " XP</div>" : "") +
-        outcome(m, single) +
-        betaEnd(m);
+        outcome(m, single);
       document.body.classList.remove("playing");
-      document.getElementById("verdict").scrollIntoView({ block: "nearest" });
+      const verdict = $("#verdict");
+      verdict.scrollIntoView({ block: "nearest" });
+      overlay(verdict.textContent);
+      panel.insertAdjacentHTML("beforeend", betaEnd(m));
+      scores(m.state);
+      beep(160);
       if (!single && m.winner === seat && !reduced.matches)
         panel.animate(
           [
@@ -668,7 +688,7 @@ function receive(m) {
 }
 window.addEventListener("popstate", () => {
   if (dialog.open) dialog.close();
-  else if (!["game", "queue", "offer"].includes(busy)) home();
+  else if (!["game", "queue", "offer", "result"].includes(busy)) home();
 });
 dialog.addEventListener("close", () => {
   if (!dialog.open) {
@@ -700,6 +720,7 @@ function connect() {
     socket.send(
       JSON.stringify({
         type: "hello",
+        resumeMatch: token ? pendingMatch : "",
         device: (localStorage.duelDevice ||= crypto.randomUUID()),
         betaCode: sessionStorage.betaCode,
         accessToken: token,
@@ -716,7 +737,8 @@ function connect() {
     if (dialog.open && !$("#login")) dialog.close();
     $("#bell").textContent = "🔔";
     $("#online").textContent = "Offline";
-    if (["game", "queue", "offer", "result", "replay"].includes(busy)) home();
+    clearInterval(reconnectClock);
+    if (["game", "queue", "offer", "replay"].includes(busy)) home();
     if (e.code !== 4001)
       setTimeout(() => {
         if (ws === socket) connect();
@@ -817,7 +839,11 @@ function login(mode = "signin", message = "", address = "") {
   };
   const emailField =
     '<label>Email address<input id="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="you@example.com" required></label>';
-  const secretField = (id, label, attributes) => `<label for="${id}">${label}</label>
+  const secretField = (
+    id,
+    label,
+    attributes,
+  ) => `<label for="${id}">${label}</label>
     <div class="secretField">
       <input id="${id}" type="password" ${attributes} required spellcheck="false" autocapitalize="none">
       <button type="button" class="eye" aria-controls="${id}" aria-label="Show ${label.toLowerCase()}">
@@ -826,9 +852,18 @@ function login(mode = "signin", message = "", address = "") {
         </svg>
       </button>
     </div>`;
-  const passwordField = secretField("password", reset ? "New password" : "Password",
-    signup || reset ? 'autocomplete="new-password" minlength="8" placeholder="At least 8 characters"' : 'autocomplete="current-password" placeholder="Enter your password"');
-  const confirmField = secretField("confirm", "Confirm password", 'autocomplete="new-password"');
+  const passwordField = secretField(
+    "password",
+    reset ? "New password" : "Password",
+    signup || reset
+      ? 'autocomplete="new-password" minlength="8" placeholder="At least 8 characters"'
+      : 'autocomplete="current-password" placeholder="Enter your password"',
+  );
+  const confirmField = secretField(
+    "confirm",
+    "Confirm password",
+    'autocomplete="new-password"',
+  );
   const links = {
     signin:
       'New to Snake Duel? <button type="button" data-view="signup">Sign up</button>',
@@ -864,7 +899,10 @@ function login(mode = "signin", message = "", address = "") {
   status.textContent = message;
   for (const eye of form.querySelectorAll(".eye")) {
     const field = eye.previousElementSibling;
-    const name = field.id === "confirm" ? "confirmation password" : field.labels[0].textContent.toLowerCase();
+    const name =
+      field.id === "confirm"
+        ? "confirmation password"
+        : field.labels[0].textContent.toLowerCase();
     const toggle = (show) => {
       field.type = show ? "text" : "password";
       eye.setAttribute("aria-label", (show ? "Hide " : "Show ") + name);

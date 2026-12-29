@@ -5,6 +5,7 @@ const betaTabs = [
   "Fair Play Review",
   "Live Testing",
   "Game Modes",
+  "Snake Speed",
   "Beta Management",
   "Test Credits",
   "Matchmaking Analytics",
@@ -45,8 +46,13 @@ function paintModes() {
   }
 }
 function betaEnd(m) {
-  const n = Number(localStorage.betaGames || 0) + 1;
-  localStorage.betaGames = n;
+  let n = 1;
+  try {
+    n = Number(localStorage.getItem("betaGames") || 0) + 1;
+    localStorage.setItem("betaGames", String(n));
+  } catch {
+    /* Feedback is optional. */
+  }
   return (
     '<div class="endTools">' +
     (m.state.currency.startsWith("Practice")
@@ -72,6 +78,16 @@ function betaOpen(section, page = 0, x = {}) {
   });
 }
 function betaReceive(m) {
+  if (
+    m.type === "error" &&
+    $("#speedMessage") &&
+    $('[data-a="saveSpeed"]')?.disabled
+  ) {
+    $("#speedMessage").textContent = m.message;
+    $("#speedOTP").value = "";
+    $('[data-a="saveSpeed"]').disabled = false;
+    return true;
+  }
   if (
     m.type === "error" &&
     $("#modeFeedback") &&
@@ -228,6 +244,36 @@ const ratings = [
   "Fairness",
 ];
 function betaClick(a, id) {
+  if (a === "saveSpeed") {
+    const form = $("#speedForm"),
+      msg = $("#speedMessage"),
+      profiles = {};
+    if (!form.reportValidity()) return true;
+    for (const key of Object.keys(betaCurrent.bases)) {
+      const row = (profiles[key] = {});
+      for (const attr of ["start", "growth", "max"])
+        row[attr] = form.elements[key + attr].valueAsNumber;
+      if (row.max < row.start) {
+        msg.textContent = "Maximum speed must be at least the starting speed.";
+        form.elements[key + "max"].focus();
+        return true;
+      }
+    }
+    const code = $("#speedOTP").value.trim();
+    if (!/^[0-9]{6}$/.test(code)) {
+      msg.textContent = "Enter a fresh six-digit authenticator code.";
+      return true;
+    }
+    $('[data-a="saveSpeed"]').disabled = true;
+    msg.textContent = "Saving…";
+    betaOpen("Snake Speed", 0, {
+      action: a,
+      profiles,
+      code,
+      revision: betaCurrent.revision,
+    });
+    return true;
+  }
   const k = {
     solo: "solo",
     play: "solo",
@@ -544,6 +590,48 @@ function betaAdmin(m) {
       );
     case "Live Testing":
       return livePanel(m, otp);
+    case "Snake Speed": {
+      const labels = {
+        Easy: "Single Player · Easy",
+        Normal: "Single Player · Normal",
+        Hard: "Single Player · Hard",
+        free: "Free Duel",
+        paid: "Cash Duel",
+        timed: "Cash Sprint",
+        practice: "Practice vs Bot",
+      };
+      return (
+        '<p>Changes apply to new games only. 1.00x is the original starting speed. Each fruit adds a percentage of your starting speed.</p><form id="speedForm" method="dialog">' +
+        Object.entries(labels)
+          .map(([key, name]) => {
+            const limit = m.bases[key] / 50;
+            return (
+              "<fieldset><legend>" +
+              name +
+              " · up to " +
+              limit +
+              "x</legend>" +
+              [
+                ["start", "Start (x)"],
+                ["growth", "Per fruit (%)"],
+                ["max", "Max (x)"],
+              ]
+                .map(
+                  ([attr, label]) =>
+                    `<label>${label}<input required type="number" step="0.01" name="${key + attr}" min="${attr === "growth" ? 0 : 0.25}" max="${attr === "growth" ? 100 : limit}" value="${m.profiles[key][attr]}"></label>`,
+                )
+                .join("") +
+              "</fieldset>"
+            );
+          })
+          .join("") +
+        '</form><label>Fresh authenticator code<input id="speedOTP" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>' +
+        btn("saveSpeed", "Save speeds", "lime") +
+        '<p role="status" id="speedMessage">' +
+        (m.speedSaved ? "Speeds saved for new games." : "") +
+        "</p>"
+      );
+    }
     case "Game Modes":
       return (
         "<p>Checked modes allow new games unless globally paused. Cash Sprint also requires Cash Duel.</p>" +
