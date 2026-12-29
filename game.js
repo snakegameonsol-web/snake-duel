@@ -351,7 +351,7 @@ function outcome(m, single) {
   );
 }
 const sprintRules = (fee = data?.settings?.fee ?? 6) =>
-  `Collect the most fruit in 3 minutes. Wrap around edges and jump over snakes automatically. Tied when time runs out? The next fruit that breaks the tie wins. Both entries minus ${fee}% go to the winner. Leaving forfeits your entry. Both offline or a technical interruption? Full refunds.`;
+  `Collect the most fruit in 3 minutes. Each fruit speeds up your snake until it reaches top speed. Wrap around edges and jump over snakes automatically. Tied when time runs out? The next fruit that breaks the tie wins. Both entries minus ${fee}% go to the winner. Leaving forfeits your entry. Both offline or a technical interruption? Full refunds.`;
 function cash(timed = false) {
   panel.innerHTML =
     "<small>TEST CREDITS ONLY</small><h2>" +
@@ -1231,7 +1231,7 @@ function admin() {
 const pages = {
   get rules() {
     return (
-      "Classic modes · Eat fruit for one point each. Avoid walls, your own body and your rival. In duels, each snake speeds up every two fruits. The last survivor wins. Simultaneous crashes are draws. Leaving forfeits the duel. You have 15 seconds to reconnect. " +
+      "Classic modes · Eat fruit for one point each. Avoid walls, your own body and your rival. In all modes, each fruit speeds up your snake until it reaches top speed. The last survivor wins. Simultaneous crashes are draws. Leaving forfeits the duel. You have 15 seconds to reconnect. " +
       warning() +
       "<br><br><strong>Cash Sprint</strong><br>" +
       sprintRules()

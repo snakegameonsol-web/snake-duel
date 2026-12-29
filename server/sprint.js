@@ -23,17 +23,24 @@ function outcome(match, elapsed) {
   };
 }
 // Resolve both moves from the same snapshot. No jump gives extra speed or distance.
-function step(match, board, now) {
+function step(match, board, now, moving = [true, true]) {
   const span = board - 2,
     wrap = (n) => 1 + ((n - 1 + span) % span);
   const snakes = match.snakes;
-  const heads = snakes.map(({ body: [h], nextDirection: d }) => ({
-    x: wrap(h.x + d.x),
-    y: wrap(h.y + d.y),
-  }));
-  const eat = heads.map((h) => same(h, match.food));
-  const over = heads.map((h, i) => snakes[1 - i].body.some((p) => same(p, h)));
-  const crossing = same(...heads) || (over[0] && over[1]);
+  const heads = snakes.map(({ body: [h], nextDirection: d }, i) =>
+    moving[i]
+      ? {
+          x: wrap(h.x + d.x),
+          y: wrap(h.y + d.y),
+        }
+      : h,
+  );
+  const eat = heads.map((h, i) => moving[i] && same(h, match.food));
+  const over = heads.map(
+    (h, i) => moving[i] && snakes[1 - i].body.some((p) => same(p, h)),
+  );
+  const crossing =
+    moving.every(Boolean) && (same(...heads) || (over[0] && over[1]));
   if (crossing) {
     const i = match.nextJumper ?? 0;
     over[i] = true;
@@ -41,6 +48,7 @@ function step(match, board, now) {
     match.nextJumper = 1 - i;
   }
   snakes.forEach((s, i) => {
+    if (!moving[i]) return;
     s.direction = s.nextDirection;
     s.body.unshift(heads[i]);
     // Leave at least one open cell even during an arbitrarily long overtime.

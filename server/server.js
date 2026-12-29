@@ -8,8 +8,7 @@ const PORT = Number(process.env.PORT) || 10000;
 const BOARD = 25;
 const sprint = require("./sprint");
 const HEARTBEAT_MS = 25;
-const BASE_MOVE_MS = 160;
-const MIN_MOVE_MS = 75;
+const movement = require("./movement");
 const COUNTDOWN_SECONDS = 3;
 const RECONNECT_GRACE_MS = 15000;
 const CLIENT_HEARTBEAT_MS = 2500;
@@ -473,10 +472,6 @@ function makeSnake(x, y, direction, tailDirection) {
   };
 }
 
-function moveInterval(score) {
-  return Math.max(MIN_MOVE_MS, BASE_MOVE_MS - Math.floor(score / 2) * 10);
-}
-
 function makeFood(match) {
   const { snakes } = match;
   const occupied = new Set(
@@ -542,11 +537,7 @@ function publicState(match) {
     prize: match.prize,
     currency: match.mode,
     elapsedMs,
-    speedMultipliers: match.scores.map((score) =>
-      match.timed
-        ? 1
-        : Math.round((BASE_MOVE_MS / moveInterval(score)) * 10) / 10,
-    ),
+    speedMultipliers: match.scores.map((_, i) => movement.multiplier(match, i)),
     food: match.food,
     elapsedSeconds: Math.floor(elapsedMs / 1000),
   };
@@ -733,12 +724,13 @@ function scheduleNextTick(match) {
   if (match.review) return;
   if (match.finished || match.paused) return;
   match.lastTick = Date.now();
+  const delay = movement.delay(match, match.lastTick, HEARTBEAT_MS);
   match.tickTimer = setTimeout(() => {
     try {
       if (match.live)
         match.live.delay = Math.max(
           match.live.delay,
-          Date.now() - match.lastTick - HEARTBEAT_MS,
+          Date.now() - match.lastTick - delay,
         );
       if (Date.now() - match.lastTick > 2000) throw Error("Server delay");
       tickMatch(match);
@@ -752,7 +744,7 @@ function scheduleNextTick(match) {
       });
     }
     scheduleNextTick(match);
-  }, HEARTBEAT_MS);
+  }, delay);
 }
 
 function isSame(a, b) {
@@ -762,6 +754,7 @@ function isSame(a, b) {
 function tickMatch(match) {
   if (match.finished || match.paused) return;
   const now = Date.now();
+  const moving = movement.due(match, now);
   if (match.timed) {
     const elapsed = now - match.startedAt - match.pausedDurationMs;
     const ended = sprint.outcome(match, elapsed);
@@ -769,8 +762,8 @@ function tickMatch(match) {
       match.reason = ended.reason;
       return finishMatch(match, ended.winner);
     }
-    if (now - match.snakes[0].lastMovedAt < BASE_MOVE_MS) return;
-    if (sprint.step(match, BOARD, now)) {
+    if (!moving.some(Boolean)) return;
+    if (sprint.step(match, BOARD, now, moving)) {
       match.food = makeFood(match);
       const final = sprint.outcome(match, elapsed);
       if (final) {
@@ -780,13 +773,6 @@ function tickMatch(match) {
     }
     return sendFrame(match);
   }
-  const moving = match.snakes.map(
-    (snake, index) =>
-      now - snake.lastMovedAt >=
-      (match.solo
-        ? { Easy: 225, Normal: 160, Hard: 100 }[match.mode]
-        : moveInterval(match.scores[index])),
-  );
   if (!moving.some(Boolean)) return;
   if (match.bot && moving[1]) require("./bot")(match, BOARD, DIRECTIONS);
   const nextHeads = match.snakes.map((snake, index) =>
