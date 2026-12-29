@@ -283,6 +283,8 @@ const server = http.createServer((request, response) => {
       response.end();
       return;
     }
+    // Revalidate the entry page before loading versioned account form assets.
+    if (request.url === "/") response.setHeader("Cache-Control", "no-store");
     const tag = 'W/"' + stat.size + "-" + stat.mtimeMs + '"';
     response.setHeader("ETag", tag);
     if (request.headers["if-none-match"] === tag) {
