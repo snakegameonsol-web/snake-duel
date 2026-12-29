@@ -104,9 +104,28 @@ updateUser(){calls.push('updated');return {}}
     await p.waitForFunction(() =>
       document.querySelector("#online").textContent.includes("online"),
     );
+    for (const width of [320, 390, 812, 1536]) {
+      await p.setViewportSize({ width, height: width === 812 ? 375 : 820 });
+      await p.evaluate(() => {
+        scores({ ...previous, timed: true, overtime: true,
+          scores: [1, 5], speedMultipliers: [1.08, 1.4] });
+      });
+      assert.deepEqual(await p.locator(".snakeSpeed").allTextContents(), ["1.08x", "1.40x"]);
+      assert.equal(await p.textContent(".scores b"), "Overtime");
+      assert(await p.evaluate(() => {
+        const rect = s => document.querySelector(s).getBoundingClientRect();
+        const left = rect("#blue .snakeSpeed"), right = rect("#red .snakeSpeed");
+        const mid = rect(".scores b");
+        return left.right <= mid.left && mid.right <= right.left && right.right <= innerWidth;
+      }));
+    }
+    await p.setViewportSize({width:390,height:760});
+    await p.evaluate(() => preview());
     await p.click("[data-a=solo]");
     await p.click("[data-a=play]");
     await p.waitForSelector("#pad");
+    assert.equal(await p.textContent("#blue .snakeSpeed"), "1.00x");
+    assert.equal(await p.locator("#red .snakeSpeed").count(), 0);
     for (const [width, height] of [
       [375, 812],
       [360, 800],

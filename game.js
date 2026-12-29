@@ -428,11 +428,27 @@ function scores(s, animate = false) {
       .map((p, i) => (i ? "Red " : "Blue ") + latency(p))
       .join("  /  ");
   if ($("#clock") && s.ping) $("#clock").textContent = time;
-  s.scores.forEach(
-    (n, i) =>
-      ($(i ? "#red" : "#blue").textContent =
-        (seat === i ? "YOU · " : "") + (i ? "Red" : "Blue") + "  " + n),
-  );
+  s.scores.forEach((points, i) => {
+    const side = $(i ? "#red" : "#blue");
+    const name = (seat === i ? "YOU · " : "") + (i ? "Red" : "Blue");
+    const speed = s.speedMultipliers?.[i];
+    // Older replays have no recorded speeds.
+    if (!Number.isFinite(speed)) {
+      side.textContent = name + "  " + points;
+      return;
+    }
+    if (!side.firstElementChild) {
+      side.innerHTML = '<span class="snakeName"></span><span class="snakeStats"><span></span><span class="snakeSpeed" title="Current speed"></span></span>';
+    }
+    const stats = side.lastElementChild;
+    const value = speed.toFixed(2) + "x";
+    if (side.firstElementChild.textContent !== name) side.firstElementChild.textContent = name;
+    if (stats.firstElementChild.textContent !== String(points)) stats.firstElementChild.textContent = points;
+    if (stats.lastElementChild.textContent !== value) {
+      stats.lastElementChild.textContent = value;
+      stats.lastElementChild.setAttribute("aria-label", "Speed " + value);
+    }
+  });
   if (s.scores.length === 1) $("#red").textContent = "Solo";
   if (s.scores[seat] > lastScore) beep(750);
   lastScore = s.scores[seat];
@@ -730,6 +746,7 @@ function replay(m) {
       overtime: f.overtime,
       skins: f.skins || m.frames[0].skins,
       scores: f.s,
+      speedMultipliers: f.speed,
       food: f.f === null ? null : point(f.f),
       snakes: f.n.map((x) => ({
         jump: x.jump,

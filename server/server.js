@@ -554,6 +554,7 @@ function recordReplayFrame(match, state) {
     remaining: state.remaining,
     overtime: state.overtime,
     t: Math.max(0, Number(state.elapsedMs) || 0),
+    speed: state.speedMultipliers,
     s: state.scores.map((score) => Number(score) || 0),
     n: state.snakes.map((snake) => ({
       jump: snake.jump,

@@ -143,6 +143,32 @@ dialog,
 .scores div {
   overflow-wrap: anywhere;
 }
+.scores:has(.snakeStats) {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 6px;
+}
+.snakeName, .snakeStats {
+  white-space: nowrap;
+}
+.snakeStats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.snakeSpeed {
+  padding: 3px 6px;
+  font: 700 14px/1.15 ui-monospace, monospace;
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+}
+@container (max-width: 490px) {
+  .snakeName { display: block; }
+  .snakeStats { margin: 3px 0 0; }
+}
 #blue {
   color: #59b2ff;
 }
