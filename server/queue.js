@@ -1,5 +1,17 @@
 const store = require("./store");
 module.exports = function (waiting, send, createMatch) {
+  const waits = new Map();
+  function estimate(mode) {
+    const samples = (waits.get(mode) || [])
+      .filter((x) => Date.now() - x.at < 3600000)
+      .map((x) => x.ms)
+      .sort((a, b) => a - b);
+    if (samples.length < 5) return null;
+    return Math.max(
+      1,
+      Math.round(samples[Math.floor(samples.length / 2)] / 1000),
+    );
+  }
   function cancel(c, keep = false) {
     const pair = c.offer;
     if (pair) {
@@ -26,6 +38,7 @@ module.exports = function (waiting, send, createMatch) {
           a !== b &&
           !b.offer &&
           a.mode === b.mode &&
+          a.timed === b.timed &&
           a.room === b.room &&
           !a.skip.has(b.ticket) &&
           b.accountId !== a.accountId,
@@ -45,12 +58,13 @@ module.exports = function (waiting, send, createMatch) {
         p.accepted = false;
         send(p, {
           type: "offer",
+          timed: p.timed,
           key: pair.key,
           currency: p.mode,
           amount: pair.n,
           fee: store.settings().fee,
           prize: store.prize(pair.n, store.settings().fee),
-          ping: pair.map((q) => q.rtt),
+          ping: [p.rtt, pair.find((q) => q !== p).rtt],
           requested: p.n,
           other: p === a ? b.n : a.n,
         });
@@ -65,6 +79,16 @@ module.exports = function (waiting, send, createMatch) {
     }
     try {
       createMatch(...pair, pair.n);
+      if (!pair[0].room) {
+        const now = Date.now(),
+          mode = pair[0].timed ? "Sprint " + pair[0].mode : pair[0].mode;
+        const samples = waits.get(mode) || [];
+        samples.push({
+          at: now,
+          ms: now - Math.min(...pair.map((p) => p.waitSince)),
+        });
+        waits.set(mode, samples.slice(-30));
+      }
       for (const p of pair) store.beta.track(p, "Matched");
     } catch (e) {
       for (const p of pair)
@@ -75,6 +99,7 @@ module.exports = function (waiting, send, createMatch) {
     }
   }
   return {
+    estimate,
     clear() {
       for (const p of waiting.splice(0)) {
         clearTimeout(p.offer?.timer);
@@ -96,6 +121,8 @@ module.exports = function (waiting, send, createMatch) {
       store.check(!m.room || m.mode === "Free", "Private games are free only.");
       c.invite = null;
       c.mode = m.mode;
+      c.timed = m.timed === true;
+      store.check(!c.timed || c.mode !== "Free");
       store.check(["Free", "USD", "EUR", "GBP"].includes(c.mode));
       c.room =
         typeof m.room === "string" && /^[a-f0-9-]{36}$/.test(m.room)

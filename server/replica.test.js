@@ -106,6 +106,11 @@ test(
       assert.equal(data.balances[0].total, 600);
       assert.equal(data.history[0].result, "Refund");
     }
+    await restored.pending();
+    const cleanBoot = await boot();
+    assert.equal(cleanBoot.unchangedSinceLoad(), true);
+    assert.deepEqual(cleanBoot.beta.live.summary(), round);
+    assert.equal(cleanBoot.finance.balance("newbie", "USD"), 10000);
     await pg.exec("reset role");
     const backup = (await pg.query("select content from duel.backups")).rows[0]
       .content;

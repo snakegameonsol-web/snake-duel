@@ -94,14 +94,16 @@ function paint(state, animate = false) {
         };
       }),
     }));
-    draw({ ...state, snakes });
+    draw({ ...state, snakes, lift: Math.sin((t * Math.PI) / 2) });
     if (t < 1) frameId = requestAnimationFrame(frame);
   }
   frameId = requestAnimationFrame(frame);
 }
 function draw(state, ctx = canvas.getContext("2d")) {
-  ctx.fillStyle = "#080f1e";
-  ctx.fillRect(0, 0, 750, 750);
+  if (!grid) {
+    ctx.fillStyle = "#080f1e";
+    ctx.fillRect(0, 0, 750, 750);
+  }
   function tile(x, y, color, pad = 2, r = 7) {
     ctx.fillStyle = color;
     ctx.beginPath();
@@ -116,15 +118,47 @@ function draw(state, ctx = canvas.getContext("2d")) {
       }
     grid = document.createElement("canvas");
     grid.width = grid.height = 750;
-    grid.getContext("2d").drawImage(canvas, 0, 0);
+    grid.getContext("2d").drawImage(ctx.canvas, 0, 0);
   } else ctx.drawImage(grid, 0, 0);
-  state.snakes.forEach(({ body, direction: d }, i) => {
+  const order = state.snakes
+    .map((_, i) => i)
+    .sort(
+      (a, b) => Number(!!state.snakes[a].jump) - Number(!!state.snakes[b].jump),
+    );
+  order.forEach((i) => {
+    const { body: points, direction: d, jump } = state.snakes[i];
+    const lift = jump ? (reduced.matches ? 1 : (state.lift ?? 1)) : 0;
+    const body = lift
+      ? points.map((p, j) =>
+          j < 3 ? { x: p.x, y: p.y - lift * (3 - j) * 0.22 } : p,
+        )
+      : points;
+    if (lift) {
+      ctx.save();
+      ctx.fillStyle = "#020810b0";
+      ctx.beginPath();
+      ctx.ellipse(
+        points[0].x * 30 + 15,
+        points[0].y * 30 + 20,
+        18,
+        9,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.restore();
+    }
     const color = i ? "#ff465f" : "#249aff";
     ctx.save();
     ctx.lineCap = ctx.lineJoin = "round";
     ctx.beginPath();
     body.forEach(({ x, y }, j) =>
-      ctx[j ? "lineTo" : "moveTo"](x * 30 + 15, y * 30 + 15),
+      ctx[
+        j && Math.abs(x - body[j - 1].x) < 3 && Math.abs(y - body[j - 1].y) < 3
+          ? "lineTo"
+          : "moveTo"
+      ](x * 30 + 15, y * 30 + 15),
     );
     ctx.lineWidth = 24;
     ctx.strokeStyle = i ? "#9b214a" : "#164bb8";
@@ -142,7 +176,8 @@ function draw(state, ctx = canvas.getContext("2d")) {
     pattern(ctx, body, state.skins?.[i], i);
     ctx.shadowColor = color;
     ctx.shadowBlur = 14;
-    tile(body[0].x, body[0].y, color, 0, 11);
+    if (lift) tile(body[0].x, body[0].y, "white", -4 * lift, 14);
+    tile(body[0].x, body[0].y, color, -2 * lift, 11);
     ctx.restore();
     const { x, y } = body[0];
     ctx.save();
@@ -171,6 +206,8 @@ function draw(state, ctx = canvas.getContext("2d")) {
   }
 }
 function preview() {
+  $(".scores b").textContent = "VS";
+  $(".scores b").classList.remove("sprintTime");
   const body = (points) => {
     const out = [];
     let [x, y] = points[0];
@@ -253,6 +290,7 @@ function home() {
 ${choice("solo", "#bbfc56", "⚡", "Single Player", "Practice at your own speed")}
 ${choice("free", "#62b5ff", "⚔", "Free Duel", "Play online and earn points")}
 ${choice("cash", "#ffc867", "◎", "Cash Duel", "Test credits only · No real money")}
+${choice("timed", "#56e1cd", "◷", "Cash Sprint", "3 minutes · Most fruit wins · Test credits")}
 ${choice("practice", "#bbfc56", "◇", "Practice vs Bot", "Four levels · No stakes or XP")}
 ${btn("invite", "＋ Invite a friend", "primary")}`;
   paintModes();
@@ -296,7 +334,7 @@ function outcome(m, single) {
     }[m.reason] ||
     m.reason ||
     "Game ended";
-  let html = `<small>${clockText(s.elapsedSeconds)} · ${s.scores[seat]} fruit</small><h2 id="verdict" role="status" class="${refund || m.reason === "Run ended" ? "neutral" : single ? (m.reason === "Board filled" ? "won" : "lost") : m.winner == null ? "neutral" : m.winner === seat ? "won" : "lost"}">${refund ? (s.amount ? "Match refunded" : "Match cancelled") : single ? (m.reason === "Run ended" ? "Run ended" : m.reason === "Board filled" ? "You won!" : "You lost") : m.winner == null ? "It's a draw" : m.winner === seat ? "You won!" : "You lost"}</h2><small>${single ? "Single Player" : esc(s.currency.startsWith("Practice") ? s.currency : s.amount ? "Cash Duel" : "Free Duel")} · Game over</small><p>${esc(reason)}</p>`;
+  let html = `<small>${clockText(s.elapsedSeconds)} · ${s.scores[seat]} fruit</small><h2 id="verdict" role="status" class="${refund || m.reason === "Run ended" ? "neutral" : single ? (m.reason === "Board filled" ? "won" : "lost") : m.winner == null ? "neutral" : m.winner === seat ? "won" : "lost"}">${refund ? (s.amount ? "Match refunded" : "Match cancelled") : single ? (m.reason === "Run ended" ? "Run ended" : m.reason === "Board filled" ? "You won!" : "You lost") : m.winner == null ? "It's a draw" : m.winner === seat ? "You won!" : "You lost"}</h2><small>${single ? "Single Player" : esc(s.currency.startsWith("Practice") ? s.currency : s.timed ? "Cash Sprint" : s.amount ? "Cash Duel" : "Free Duel")} · Game over</small><p>${esc(reason)}</p>`;
   if (s.amount) {
     const credit = refund ? s.amount : m.winner === seat ? s.prize : 0;
     const fee = refund
@@ -312,9 +350,13 @@ function outcome(m, single) {
     html + (single ? primary("solo", "Play again") : btn("home", "Choose mode"))
   );
 }
-function cash() {
+const sprintRules = (fee = data?.settings?.fee ?? 6) =>
+  `Collect the most fruit in 3 minutes. Wrap around edges and jump over snakes automatically. Tied when time runs out? The next fruit that breaks the tie wins. Both entries minus ${fee}% go to the winner. Leaving forfeits your entry. Both offline or a technical interruption? Full refunds.`;
+function cash(timed = false) {
   panel.innerHTML =
-    "<small>TEST CREDITS ONLY</small><h2>Cash Duel</h2><p>" +
+    "<small>TEST CREDITS ONLY</small><h2>" +
+    (timed ? "Cash Sprint" : "Cash Duel") +
+    "</h2><p>" +
     balance() +
     "</p><p>Entry " +
     money(data.settings.entry) +
@@ -329,7 +371,7 @@ function cash() {
     currency +
     amount +
     '<div class="card">' +
-    warning() +
+    (timed ? '<div id="sprintRules">' + sprintRules() + "</div>" : warning()) +
     "</div>" +
     '<p id="queueInfo">' +
     esc(queueInfo) +
@@ -343,7 +385,7 @@ function waiting() {
   panel.innerHTML =
     "<small>MATCHMAKING</small><h2>Looking for a rival…</h2><p>" +
     esc(mode) +
-    " duel · " +
+    (sprintQueue ? " sprint · " : " duel · ") +
     (room && mode === "Free" ? "Private room" : "Online") +
     "</p>" +
     '<p id="waitTime">Connecting…</p>' +
@@ -363,24 +405,29 @@ function waiting() {
         clockText(Math.floor((Date.now() - start) / 1000)) + " · " + queueInfo;
   }, 500);
 }
+let sprintQueue = false;
 let queueInfo = "Checking connection";
 function showOffer(m) {
   clearInterval(timer);
   offer = m;
   busy = "offer";
   let n = 15;
-  panel.innerHTML = `<small>TEST CREDITS · <span id="seconds">15</span>s</small><h2>Opponent found</h2><p>Requested ${money(m.requested)} · Opponent ${money(m.other)}</p><strong>Each pays ${m.currency} ${money(m.amount)}<br>Pool ${money(2 * m.amount)} · Fee ${money(2 * m.amount - m.prize)}<br>Winner receives ${money(m.prize)}<br>Ping · ${m.ping.join(" / ")} ms</strong><div class="card">${warning(m.fee)}</div>${primary("accept", "Accept match") + btn("reject", "Keep searching")}`;
+  panel.innerHTML = `<small>${m.timed ? "CASH SPRINT · " : ""}TEST CREDITS · <span id="seconds">15</span>s</small><h2>Opponent found</h2><p>Requested ${money(m.requested)} · Opponent ${money(m.other)}</p>${m.amount < m.requested ? "<p>Lower entry offered. Keep searching to decline without spending credits.</p>" : ""}<strong>Each pays ${m.currency} ${money(m.amount)}<br>Pool ${money(2 * m.amount)} · Fee ${money(2 * m.amount - m.prize)}<br>Winner receives ${money(m.prize)}<br>Your ping ${m.ping[0]} ms · Rival ${m.ping[1]} ms</strong><div class="card">${m.timed ? sprintRules(m.fee) : warning(m.fee)}</div>${primary("accept", "Accept match") + btn("reject", "Keep searching")}`;
   timer = setInterval(() => {
     if ($("#seconds")) $("#seconds").textContent = Math.max(0, --n);
   }, 1000);
 }
 function scores(s, animate = false) {
+  const time = s.overtime
+    ? "Overtime"
+    : clockText(s.remaining ?? s.elapsedSeconds ?? 0);
+  $(".scores b").textContent = s.timed ? time : "VS";
+  $(".scores b").classList.toggle("sprintTime", !!s.timed);
   if ($("#telemetry") && s.ping)
     $("#telemetry").textContent = s.ping
       .map((p, i) => (i ? "Red " : "Blue ") + latency(p))
       .join("  /  ");
-  if ($("#clock") && s.ping)
-    $("#clock").textContent = clockText(s.elapsedSeconds);
+  if ($("#clock") && s.ping) $("#clock").textContent = time;
   s.scores.forEach(
     (n, i) =>
       ($(i ? "#red" : "#blue").textContent =
@@ -402,10 +449,15 @@ function receive(m) {
   switch (m.type) {
     case "online":
       queueInfo =
-        Object.entries(m.queues || {})
+        Object.entries(
+          ($("#sprintRules") || (busy === "queue" && sprintQueue)
+            ? m.sprintQueues
+            : m.queues) || {},
+        )
           .map(([c, n]) => c + " " + n)
           .join(" · ") +
         " waiting · " +
+        (m.waitEstimate ? "Typical wait ~" + m.waitEstimate + "s · " : "") +
         latency(m.ping) +
         " · Jitter " +
         (m.jitter || 0) +
@@ -511,7 +563,7 @@ function receive(m) {
       lastScore = 0;
       document.body.classList.add("playing");
       $("#pad").hidden = false;
-      panel.innerHTML = `<small>${esc(mode)} / LIVE · <span id="clock">00:00</span></small><div id="telemetry"></div>${m.state.amount ? `<p>Entry · ${money(m.state.amount)} &nbsp; Prize · ${money(m.state.prize)}</p>` : ""}<h2 style="color:${seat ? "#ff667c" : "#59b2ff"}">You are ${seat ? "Red" : "Blue"}</h2><p>${m.players.map((p) => esc(p.name)).join(" vs ")}</p>${btn("leave", m.players.length === 1 ? "End run" : "Forfeit duel")}`;
+      panel.innerHTML = `<small>${m.state.timed ? "Cash Sprint · " : ""}${esc(mode)} / LIVE · <span id="clock">00:00</span></small><div id="telemetry"></div>${m.state.amount ? `<p>Entry · ${money(m.state.amount)} &nbsp; Prize · ${money(m.state.prize)}</p>` : ""}<h2 style="color:${seat ? "#ff667c" : "#59b2ff"}">You are ${seat ? "Red" : "Blue"}</h2><p>${m.players.map((p) => esc(p.name)).join(" vs ")}</p>${btn("leave", m.players.length === 1 ? "End run" : "Forfeit duel")}`;
       overlay(
         m.paused
           ? "Waiting for opponent"
@@ -673,10 +725,14 @@ function replay(m) {
     $("#seek").value = i;
     const point = (n) => ({ x: n % 25, y: Math.floor(n / 25) });
     scores({
+      timed: f.timed,
+      remaining: f.remaining,
+      overtime: f.overtime,
       skins: f.skins || m.frames[0].skins,
       scores: f.s,
       food: f.f === null ? null : point(f.f),
       snakes: f.n.map((x) => ({
+        jump: x.jump,
         body: x.b.map(point),
         direction: [
           { x: 0, y: -1 },
@@ -925,7 +981,10 @@ function renderPlayer(m) {
     const label = matches
       ? x.result === "Score"
         ? "Single Player · " + esc(x.mode)
-        : esc(x.mode) + " vs " + esc(x.opponent)
+        : (x.reason?.startsWith("Cash Sprint · ") ? "Cash Sprint · " : "") +
+          esc(x.mode) +
+          " vs " +
+          esc(x.opponent)
       : esc(x.kind);
     const value = matches
       ? esc(x.result) + " · " + x.points + " pts"
@@ -1065,6 +1124,8 @@ function admin() {
     ...finTabs,
     "Settings",
   ];
+  tabs.sort((a, b) => a.localeCompare(b, "en"));
+  const menuTop = $("#admin aside")?.scrollTop || 0;
   const stats = a.summary;
   const metric = (name, n) => `<div>${name}<strong>${n}</strong></div>`;
   const special = {
@@ -1112,6 +1173,7 @@ function admin() {
     "Admin panel",
     `<div id="admin"><aside>${tabs.map((t) => btn("tab:" + t, t, t === adminPage ? "lime" : "")).join("")}</aside><div class="workspace"><small>TEST ARCADE</small><h3>${adminPage}</h3>${special[adminPage] ?? '<input id="filter" type="search" placeholder="Search recent records" aria-label="Search recent records"><div id="records"></div>'}</div></div>`,
   );
+  $("#admin aside").scrollTop = menuTop;
   if ($("#config"))
     $("#config").onsubmit = (e) => {
       e.preventDefault();
@@ -1148,8 +1210,10 @@ function admin() {
 const pages = {
   get rules() {
     return (
-      "Eat fruit for one point each. Avoid walls, your own body and your rival. In duels, each snake speeds up every two fruits. The last survivor wins. Simultaneous crashes are draws. Leaving forfeits the duel. You have 15 seconds to reconnect. " +
-      warning()
+      "Classic modes · Eat fruit for one point each. Avoid walls, your own body and your rival. In duels, each snake speeds up every two fruits. The last survivor wins. Simultaneous crashes are draws. Leaving forfeits the duel. You have 15 seconds to reconnect. " +
+      warning() +
+      "<br><br><strong>Cash Sprint</strong><br>" +
+      sprintRules()
     );
   },
   terms:
@@ -1202,6 +1266,7 @@ document.addEventListener("click", async (e) => {
       "wallet",
       "free",
       "cash",
+      "timed",
       "support",
       "invite",
     ].includes(a) &&
@@ -1221,8 +1286,10 @@ document.addEventListener("click", async (e) => {
       return;
     }
     mode = a === "free" ? "Free" : $("#currency").value;
+    sprintQueue = a === "search" && !!$("#sprintRules");
     send("join_queue", {
       mode,
+      timed: sprintQueue,
       room: "",
       amount: Math.round(Number($("#amount")?.value) * 100),
     });
@@ -1235,9 +1302,10 @@ document.addEventListener("click", async (e) => {
       solo();
       window.scrollTo(0, 0);
       break;
+    case "timed":
     case "cash":
       home();
-      cash();
+      cash(a === "timed");
       break;
     case "accept":
     case "reject":
@@ -1376,7 +1444,8 @@ document.addEventListener("click", async (e) => {
     case "support":
       modal(
         "Support",
-        `<label>Topic<select id="topic"><option>Support</option><option>Report</option><option>Dispute</option></select></label><div id="dispute" hidden><label>Match<select id="ref">${data.history.map((x) => `<option value="${esc(x.ref)}">${esc(x.at + " · " + x.opponent + " · " + x.result)}</option>`).join("")}</select></label></div><label>Message to the site team<textarea maxlength="500" id="msg"></textarea></label>${btn("ticket", "Send message", "lime")}<h3>My tickets</h3><div id="myTickets">${lines(data.inbox, ticketLine)}</div>`,
+        (id === "mail" ? btn("mail", "← Back to Notifications") : "") +
+          `<label>Topic<select id="topic"><option>Support</option><option>Report</option><option>Dispute</option></select></label><div id="dispute" hidden><label>Match<select id="ref">${data.history.map((x) => `<option value="${esc(x.ref)}">${esc(x.at + " · " + x.opponent + " · " + x.result)}</option>`).join("")}</select></label></div><label>Message to the site team<textarea maxlength="500" id="msg"></textarea></label>${btn("ticket", "Send message", "lime")}<h3>My tickets</h3><div id="myTickets">${lines(data.inbox, ticketLine)}</div>`,
       );
       send("data", { compact: true });
       $("#topic").onchange = () =>

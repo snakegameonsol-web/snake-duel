@@ -93,6 +93,7 @@ const missionLabel = (k) =>
   })[k];
 function openClub(view, code) {
   if (!data) return login();
+  const idFromMail = dialog.open && clubPage === "mail" && !!$("#community");
   clubPage = view;
   const c = data.club;
   if (code) personCode = code;
@@ -107,7 +108,17 @@ function openClub(view, code) {
     report: "Report player",
   };
   const shell = (html) =>
-    modal(names[view], '<div id="community">' + html + "</div>");
+    modal(
+      names[view],
+      '<div id="community">' +
+        (view === "friends" && (idFromMail || $("#fromMail"))
+          ? '<div id="fromMail">' +
+            btn("mail", "← Back to Notifications") +
+            "</div>"
+          : "") +
+        html +
+        "</div>",
+    );
   if (["friends", "person", "ranking"].includes(view)) {
     if (
       !dialog.open ||
@@ -185,7 +196,7 @@ function openClub(view, code) {
     return shell(
       btn("mark", "Mark all read") +
         btn("friends", "Friends") +
-        btn("inbox", "Support") +
+        btn("support:mail", "Support") +
         lines(
           c.mail,
           (x) =>

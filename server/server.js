@@ -6,6 +6,7 @@ const { WebSocket, WebSocketServer } = require("ws");
 
 const PORT = Number(process.env.PORT) || 10000;
 const BOARD = 25;
+const sprint = require("./sprint");
 const HEARTBEAT_MS = 25;
 const BASE_MOVE_MS = 160;
 const MIN_MOVE_MS = 75;
@@ -172,6 +173,7 @@ function rematch(c, m) {
             !store.user(p.accountId).blocked,
         );
         p.mode = r.mode;
+        p.timed = r.timed;
         p.room = r.room;
       }
       createMatch(...r.players, r.amount);
@@ -193,6 +195,7 @@ function cancelRematch(r, notify = true) {
   }
 }
 
+let startupUnchanged = false;
 let integrity = "checking",
   lastCheck = 0,
   errors = 0;
@@ -237,6 +240,11 @@ const server = http.createServer((request, response) => {
   request.url = request.url.split("?")[0];
   const files = {
     "/": "index.html",
+    "/manifest.webmanifest": "manifest.webmanifest",
+    "/app-192.png": "app-192.png",
+    "/app-512.png": "app-512.png",
+    "/install.js": "install.js",
+    "/sw.js": "sw.js",
     "/beta.js": "beta.js",
     "/finance.js": "finance.js",
     "/club.js": "club.js",
@@ -258,16 +266,32 @@ const server = http.createServer((request, response) => {
   if (Object.hasOwn(files, request.url)) {
     response.setHeader(
       "Content-Type",
-      request.url === "/"
-        ? "text/html; charset=utf-8"
-        : request.url.endsWith("css")
-          ? "text/css"
-          : "text/javascript",
+      request.url.endsWith(".png")
+        ? "image/png"
+        : request.url.endsWith(".webmanifest")
+          ? "application/manifest+json"
+          : request.url === "/"
+            ? "text/html; charset=utf-8"
+            : request.url.endsWith("css")
+              ? "text/css"
+              : "text/javascript",
     );
+    const path = require("node:path").join(__dirname, "..", files[request.url]);
+    const stat = require("node:fs").statSync(path, { throwIfNoEntry: false });
+    if (!stat) {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+    const tag = 'W/"' + stat.size + "-" + stat.mtimeMs + '"';
+    response.setHeader("ETag", tag);
+    if (request.headers["if-none-match"] === tag) {
+      response.writeHead(304);
+      response.end();
+      return;
+    }
     require("node:fs")
-      .createReadStream(
-        require("node:path").join(__dirname, "..", files[request.url]),
-      )
+      .createReadStream(path)
       .on("error", () => response.end())
       .pipe(response);
     return;
@@ -283,7 +307,8 @@ const server = http.createServer((request, response) => {
         integrity,
         lastCheck,
         errors,
-        schema: "arena-v6c-live",
+        schema: "arena-v6d-sprint",
+        startupUnchanged,
         testing: live.summary(),
         storage: store.cloud ? "supabase" : "local",
         service: "snake-duel-match-server",
@@ -358,7 +383,7 @@ server.on("upgrade", (request, socket, head) => {
   );
 });
 
-function send(client, message) {
+function send(client, message, encoded = null) {
   if (message.type === "data") {
     message.finance.enabled = store.finance.allowed(
       client.accountId,
@@ -369,7 +394,9 @@ function send(client, message) {
     message.finance.sid = client.sid;
   }
   if (client?.bot) return;
-  const packet = JSON.stringify(message);
+  if (message.type === "state" && client.ws?.bufferedAmount > 65536) return;
+  const packet =
+    typeof encoded === "string" ? encoded : JSON.stringify(message);
   const deliver = () => {
     if (client?.ws?.readyState === WebSocket.OPEN) {
       client.bytesSent = (client.bytesSent || 0) + Buffer.byteLength(packet);
@@ -461,8 +488,11 @@ function makeFood(match) {
       if (!occupied.has(`${x},${y}`)) available.push({ x, y });
   if (snakes.length === 2 && available.length) {
     const distances = (point) =>
-      snakes.map(
-        ({ body: [h] }) => Math.abs(h.x - point.x) + Math.abs(h.y - point.y),
+      snakes.map(({ body: [h] }) =>
+        match.timed
+          ? sprint.distance(h.x, point.x, BOARD - 2) +
+            sprint.distance(h.y, point.y, BOARD - 2)
+          : Math.abs(h.x - point.x) + Math.abs(h.y - point.y),
       );
     const gap = (point) => {
       const [a, b] = distances(point);
@@ -490,11 +520,19 @@ function publicState(match) {
     ? Math.max(0, now - match.startedAt - match.pausedDurationMs)
     : 0;
   return {
+    ...(match.timed
+      ? {
+          timed: true,
+          remaining: sprint.remaining(elapsedMs),
+          overtime: !!match.overtime,
+        }
+      : {}),
     skins: match.skins,
     snakes: match.snakes.map((snake) => ({
       body: snake.body,
       direction: snake.direction,
       alive: snake.alive,
+      jump: snake.jump,
     })),
     scores: match.scores,
     ping: match.players.map((p) => (p.connected ? (p.rtt ?? null) : -1)),
@@ -502,8 +540,10 @@ function publicState(match) {
     prize: match.prize,
     currency: match.mode,
     elapsedMs,
-    speedMultipliers: match.scores.map(
-      (score) => Math.round((BASE_MOVE_MS / moveInterval(score)) * 10) / 10,
+    speedMultipliers: match.scores.map((score) =>
+      match.timed
+        ? 1
+        : Math.round((BASE_MOVE_MS / moveInterval(score)) * 10) / 10,
     ),
     food: match.food,
     elapsedSeconds: Math.floor(elapsedMs / 1000),
@@ -517,9 +557,13 @@ function recordReplayFrame(match, state) {
       match.replayFrames.length && match.replayFrames[0].t !== state.elapsedMs
         ? undefined
         : state.skins,
+    timed: state.timed,
+    remaining: state.remaining,
+    overtime: state.overtime,
     t: Math.max(0, Number(state.elapsedMs) || 0),
     s: state.scores.map((score) => Number(score) || 0),
     n: state.snakes.map((snake) => ({
+      jump: snake.jump,
       b: snake.body.map((point) => point.y * BOARD + point.x),
       d:
         snake.direction.x === 1
@@ -547,7 +591,9 @@ function recordReplayFrame(match, state) {
 
 const stopped = store.beta.stopped;
 function createMatch(first, second, amount) {
-  store.check(!stopped(first.mode), stopped(first.mode));
+  const timed = !!amount && first.timed === true;
+  store.check(!amount || first.timed === second.timed);
+  store.check(!stopped(first.mode, timed), stopped(first.mode, timed));
   const cfg = store.settings();
   store.check(
     !cfg.maintenance &&
@@ -586,6 +632,7 @@ function createMatch(first, second, amount) {
     pausedAt: null,
     pausedDurationMs: 0,
   };
+  match.timed = timed;
   match.amount = amount || 0;
   match.fee = store.settings().fee;
   match.prize = store.prize(match.amount, match.fee);
@@ -713,6 +760,24 @@ function isSame(a, b) {
 function tickMatch(match) {
   if (match.finished || match.paused) return;
   const now = Date.now();
+  if (match.timed) {
+    const elapsed = now - match.startedAt - match.pausedDurationMs;
+    const ended = sprint.outcome(match, elapsed);
+    if (ended) {
+      match.reason = ended.reason;
+      return finishMatch(match, ended.winner);
+    }
+    if (now - match.snakes[0].lastMovedAt < BASE_MOVE_MS) return;
+    if (sprint.step(match, BOARD, now)) {
+      match.food = makeFood(match);
+      const final = sprint.outcome(match, elapsed);
+      if (final) {
+        match.reason = final.reason;
+        return finishMatch(match, final.winner);
+      }
+    }
+    return sendFrame(match);
+  }
   const moving = match.snakes.map(
     (snake, index) =>
       now - snake.lastMovedAt >=
@@ -811,9 +876,7 @@ function tickMatch(match) {
     snake.turnLocked = false;
   });
   if (eating.some(Boolean)) match.food = makeFood(match);
-  const state = publicState(match);
-  recordReplayFrame(match, state);
-  match.players.forEach((player) => send(player, { type: "state", state }));
+  sendFrame(match);
   if (!match.food) match.reason = "Board filled";
   if (!match.food)
     finishMatch(
@@ -824,6 +887,13 @@ function tickMatch(match) {
           ? 0
           : 1,
     );
+}
+function sendFrame(match) {
+  const state = publicState(match);
+  recordReplayFrame(match, state);
+  const frame = { type: "state", state },
+    encoded = JSON.stringify(frame);
+  match.players.forEach((player) => send(player, frame, encoded));
 }
 
 function clearMatchReconnects(match) {
@@ -918,6 +988,7 @@ function finishMatch(match, winner, options = {}) {
     const r = {
       players: match.players,
       mode: match.mode,
+      timed: match.timed,
       room: match.room,
       amount: match.amount,
       fee: match.fee,
@@ -1460,10 +1531,18 @@ async function handleMessage(client, payload) {
         type: "error",
         message: "Games are restricted in this region.",
       });
-    if (stopped(message.bot ? "Practice" : message.mode))
+    if (
+      stopped(
+        message.bot ? "Practice" : message.mode,
+        message.type === "join_queue" && message.timed === true,
+      )
+    )
       return send(client, {
         type: "error",
-        message: stopped(message.bot ? "Practice" : message.mode),
+        message: stopped(
+          message.bot ? "Practice" : message.mode,
+          message.type === "join_queue" && message.timed === true,
+        ),
       });
     if (store.settings().maintenance)
       return send(client, {
@@ -1695,7 +1774,7 @@ async function handleMessage(client, payload) {
             queued: waiting.length,
             rows: [...matches.values()].map((x) => ({
               ref: x.id,
-              mode: x.mode,
+              mode: x.timed ? "Cash Sprint · " + x.mode : x.mode,
               names: x.players.map((p) => p.name),
               scores: x.scores,
               paused: x.paused,
@@ -1776,8 +1855,17 @@ async function handleMessage(client, payload) {
     }
     if (next.x === snake.nextDirection.x && next.y === snake.nextDirection.y)
       return;
-    if (next.x === -snake.nextDirection.x && next.y === -snake.nextDirection.y)
+    if (
+      next.x === -snake.nextDirection.x &&
+      next.y === -snake.nextDirection.y
+    ) {
+      const now = Date.now();
+      if (!client.reverseWindow || now - client.reverseWindow.at > 10000)
+        client.reverseWindow = { at: now, n: 0 };
+      if (++client.reverseWindow.n === 20)
+        flag(client, "Repeated reverse inputs", client.match.id);
       return;
+    }
     const now = Date.now(),
       turns = (client.turns ??= []);
     turns.push(now);
@@ -1870,6 +1958,8 @@ wss.on("connection", (ws, request) => {
     console.warn("WebSocket error:", error.message);
   });
   ws.on("close", () => {
+    if (client.accountId && client.loginAt && !shuttingDown)
+      store.beta.closeSession(client.loginAt);
     cancelRematch(client.rematch);
     removeFromQueue(client);
     if (!shuttingDown) pauseMatchForDisconnect(client);
@@ -1896,10 +1986,18 @@ if (
 const heartbeat = setInterval(() => {
   const availability = store.beta.availability();
   const registrationPaused = !!store.finance.controls().signup;
+  const sprintQueues = Object.fromEntries(
+    ["USD", "EUR", "GBP"].map((c) => [
+      c,
+      waiting.filter((p) => p.timed && p.mode === c).length,
+    ]),
+  );
   const queues = Object.fromEntries(
     ["Free", "USD", "EUR", "GBP"].map((k) => [
       k,
-      waiting.filter((p) => p.mode === k && !p.room).length,
+      waiting.filter(
+        (p) => (p.timed ? "Sprint " + p.mode : p.mode) === k && !p.room,
+      ).length,
     ]),
   );
   for (const client of clients) {
@@ -1934,6 +2032,11 @@ const heartbeat = setInterval(() => {
       online: clients.size,
       registrationPaused,
       queues,
+      sprintQueues,
+      waitEstimate:
+        client.ticket && !client.room && waiting.includes(client)
+          ? queue.estimate(client.timed ? "Sprint " + client.mode : client.mode)
+          : null,
       ping: client.rtt,
       jitter: client.jitter,
     });
@@ -1957,6 +2060,8 @@ store
       live.prepare();
       await store.pending();
     }
+    require("./vault").schedule(store);
+    startupUnchanged = store.unchangedSinceLoad();
     setInterval(reconcile, 60000).unref();
   })
   .then(() =>

@@ -1,5 +1,8 @@
 "use strict";
 const betaTabs = [
+  "Launch Readiness",
+  "Activity Trends",
+  "Fair Play Review",
   "Live Testing",
   "Game Modes",
   "Beta Management",
@@ -14,6 +17,7 @@ const modesBeta = {
   solo: "Single Player",
   free: "Free Duel",
   paid: "Cash Duel",
+  timed: "Cash Sprint",
   practice: "Practice vs Bot",
 };
 let modeNewsTimer,
@@ -68,6 +72,19 @@ function betaOpen(section, page = 0, x = {}) {
   });
 }
 function betaReceive(m) {
+  if (
+    m.type === "error" &&
+    $("#modeFeedback") &&
+    $('[data-a="saveModes"]')?.disabled
+  ) {
+    $("#modeFeedback").textContent =
+      m.message === "Invalid or used code. Wait for the next code."
+        ? "Incorrect or expired code. Check the Snake Duel entry in your authenticator and use the next code."
+        : m.message;
+    $("#bOTP").value = "";
+    $('[data-a="saveModes"]').disabled = false;
+    return true;
+  }
   if (m.type === "inviteChecked") {
     inviteReply?.(m.ok);
     return true;
@@ -176,6 +193,22 @@ function betaReceive(m) {
   if (adminPage === m.section && dialog.open && $("#betaRoot")) {
     betaCurrent = m;
     $("#betaRoot").innerHTML = betaAdmin(m);
+    if (m.section === "Game Modes") {
+      const hint = $("#modeHint"),
+        end = Date.now() + m.waitSeconds * 1000;
+      function refreshHint() {
+        if (!hint.isConnected) return;
+        const left = Math.ceil((end - Date.now()) / 1000);
+        hint.textContent =
+          left > 0
+            ? "The last code was used. Wait about " +
+              left +
+              "s for a fresh code."
+            : "Use a new code for each save. A sign-in code cannot be reused.";
+        if (left > 0) setTimeout(refreshHint, 1000);
+      }
+      refreshHint();
+    }
   }
   return true;
 }
@@ -202,7 +235,8 @@ function betaClick(a, id) {
     invite: "free",
     privateStart: "free",
     cash: "paid",
-    search: "paid",
+    timed: "timed",
+    search: $("#sprintRules") ? "timed" : "paid",
     practice: "practice",
     botStart: "practice",
   }[a];
@@ -328,7 +362,20 @@ function betaClick(a, id) {
       });
       break;
     }
-    case "saveModes":
+    case "saveModes": {
+      const input = $("#bOTP"),
+        code = input.value.replace(/\s/g, "");
+      const msg = $("#modeFeedback");
+      if (!/^\d{6}$/.test(code)) {
+        msg.textContent =
+          "Enter the fresh six-digit code from your authenticator app.";
+        input.focus();
+        return true;
+      }
+      if (!ready) return true;
+      input.value = code;
+      msg.textContent = "Saving…";
+      $('[data-a="saveModes"]').disabled = true;
       save(
         "modes",
         Object.fromEntries(
@@ -336,6 +383,7 @@ function betaClick(a, id) {
         ),
       );
       break;
+    }
     case "saveBeta":
       save("save", {
         access: fv("access"),
@@ -445,15 +493,65 @@ function betaAdmin(m) {
     (m.page ? btn("betaPage:" + (m.page - 1), "Previous") : "") +
     (m.items?.length > 25 ? btn("betaPage:" + (m.page + 1), "Next") : "");
   switch (m.section) {
+    case "Launch Readiness":
+      return (
+        "<h3>Launch Readiness</h3><p>All testing rounds · Financial checks and critical reports cover the entire site. Refresh to recalculate. No controls here enable payments.</p>" +
+        btn("betaPage:0", "Refresh") +
+        frows(
+          m.checks,
+          (x) =>
+            '<div class="gate" data-status="' +
+            esc(x.status) +
+            '"><b>' +
+            esc(x.label) +
+            "</b><strong>" +
+            esc(x.status) +
+            "</strong><span>" +
+            esc(x.detail) +
+            "</span></div>",
+        )
+      );
+    case "Activity Trends":
+      return (
+        "<h3>Activity · UTC</h3>" +
+        statsFields(m.summary) +
+        "<p>Returning players visited on two or more days in 30 days. Mobile share counts player-days. Session length uses closed connections since this update.</p>" +
+        weekBars("Daily players", m.daily) +
+        weekBars("New beta players", m.joined) +
+        weekBars("Matches", m.games) +
+        "<h3>Last 30 days · modes</h3>" +
+        m.modes.map(statsFields).join("") +
+        "<h3>Most frequent entries</h3>" +
+        m.entries.map(statsFields).join("") +
+        "<h3>Test revenue · including draws</h3>" +
+        m.revenue
+          .map(
+            (x) => statsFields(x.summary) + weekBars(x.currency, x.dailyValues),
+          )
+          .join("")
+      );
+    case "Fair Play Review":
+      return (
+        "<h3>Repeated one-sided outcomes</h3><p>Last 24 hours · At least five decisive credit matches per pair and currency, with one player winning 90% or more. Review context in Players and Audit Logs. This is not proof of abuse. No automatic sanctions.</p>" +
+        (m.pairs.length
+          ? frows(m.pairs, (x) =>
+              statsFields({
+                ...x,
+                entriesPerPlayer: (x.entriesPerPlayer / 100).toFixed(2),
+              }),
+            )
+          : "No patterns to review.")
+      );
     case "Live Testing":
       return livePanel(m, otp);
     case "Game Modes":
       return (
-        "<p>Checked modes are open. Changes affect new games only. Maintenance and global pauses take priority.</p>" +
+        "<p>Checked modes allow new games unless globally paused. Cash Sprint also requires Cash Duel.</p>" +
+        '<div class="availabilityGrid">' +
         Object.entries(modesBeta)
           .map(
             ([k, label]) =>
-              '<label><input type="checkbox" id="available' +
+              '<label class="modeToggle"><input type="checkbox" id="available' +
               k +
               '" ' +
               (m.controls[k] ? "" : "checked") +
@@ -462,7 +560,9 @@ function betaAdmin(m) {
               "</label>",
           )
           .join("") +
-        otp +
+        '</div><label class="modeAuth">Fresh authenticator code<input id="bOTP" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="8" placeholder="6-digit code" aria-describedby="modeHint"></label><p id="modeHint"></p><p id="modeFeedback" role="status">' +
+        (m.changed ? "Availability saved." : "") +
+        "</p>" +
         primary("saveModes", "Save availability")
       );
     case "Beta Management":
@@ -553,6 +653,12 @@ function betaAdmin(m) {
       );
     case "Bug Reports":
       return (
+        (m.critical
+          ? '<p role="alert" class="urgent">' +
+            m.critical +
+            " unresolved critical reports</p>"
+          : "<p>No unresolved critical reports</p>") +
+        weekBars("Reports received", m.days) +
         frows(
           items,
           (x) =>
@@ -561,6 +667,30 @@ function betaAdmin(m) {
             esc(x.text) +
             "</p>" +
             esc(x.match) +
+            (x.similar
+              ? "<p>" +
+                x.similar +
+                " other reports with matching category and text</p>"
+              : "") +
+            (x.results
+              ? "<details><summary>Match and transactions</summary>" +
+                x.results
+                  .map((p) => statsFields({ ...p, reason: p.reason || "—" }))
+                  .join("") +
+                x.receipts
+                  .map((p) =>
+                    statsFields({ ...p, amount: (p.amount / 100).toFixed(2) }),
+                  )
+                  .join("") +
+                "</details>"
+              : "") +
+            (x.history?.length
+              ? "<details><summary>Change history</summary>" +
+                x.history
+                  .map((h) => statsFields({ ...h, at: fdate(h.at) }))
+                  .join("") +
+                "</details>"
+              : "") +
             statsFields(x.details || {}) +
             fsSelect(
               "status" + x.ref,
@@ -582,7 +712,8 @@ function betaAdmin(m) {
               x.priority,
             ) +
             btn("triage:" + x.ref, "Update"),
-        ) + nav
+        ) +
+        nav
       );
     case "Player Feedback":
       return (
@@ -878,8 +1009,9 @@ function livePanel(m, otp) {
               "places",
               "Next round size",
               ["5", "10", "20", "50"],
-              "5",
+              String([10, 20, 50].find((size) => size > r.places) || 50),
             ) +
+            "<p>Suggested sequence · 5 → 10 → 20 → 50 new testers. Review results first. Starting another round expires unused codes. No automatic enrollment.</p>" +
             finField("days", "Days", 7, "number") +
             (s.status !== "Active"
               ? btn("liveAction:new", "Start next round")
@@ -960,5 +1092,32 @@ function livePanel(m, otp) {
       .join("") +
     (m.page ? btn("livePage:" + (m.page - 1), "Previous") : "") +
     (m.items.length > 20 ? btn("livePage:" + (m.page + 1), "Next") : "")
+  );
+}
+
+function weekBars(title, values) {
+  const dates = Array.from({ length: 7 }, (_, i) =>
+    new Date(Date.now() - (6 - i) * 86400000).toISOString().slice(0, 10),
+  );
+  const max = Math.max(1, ...dates.map((d) => Number(values[d] || 0)));
+  return (
+    '<section class="trend"><h4>' +
+    esc(title) +
+    " · 7 days</h4>" +
+    dates
+      .map(
+        (d) =>
+          "<div><time>" +
+          d.slice(5) +
+          '</time><progress value="' +
+          Number(values[d] || 0) +
+          '" max="' +
+          max +
+          '"></progress><b>' +
+          esc(values[d] ?? 0) +
+          "</b></div>",
+      )
+      .join("") +
+    "</section>"
   );
 }

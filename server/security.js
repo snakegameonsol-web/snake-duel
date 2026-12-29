@@ -150,6 +150,10 @@ module.exports = ({ get, put, check, audit, club, admin }) => {
         );
       put(id, "attempts", [...recent, now]);
       audit(id, "Risk · invalid second factor", c.country);
+      if (delta !== null)
+        throw Error(
+          "This code was already used. Wait for a new code in your authenticator.",
+        );
       throw Error("Invalid or used code. Wait for the next code.");
     }
     put(id, "attempts", []);

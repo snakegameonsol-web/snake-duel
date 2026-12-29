@@ -14,16 +14,21 @@ const mock = http.createServer((req, res) =>
   ),
 );
 async function test() {
-  await new Promise((r) => mock.listen(19992, "127.0.0.1", r));
+  const ui = process.argv.includes("--ui");
+  await new Promise((r) => mock.listen(ui ? 19982 : 19992, "127.0.0.1", r));
   const child = spawn(process.execPath, ["server.js"], {
     env: {
       ...process.env,
-      PORT: "19991",
+      PORT: ui ? "19981" : "19991",
+      RENDER: "false",
+      ARENA_CLOUD: "0",
+      SNAKE_LOCAL: "1",
+      DUEL_ARCHIVE_DIR: "",
       LIVE_FIXTURE: process.argv.includes("--live") ? "1" : "0",
       DB_PATH: ":memory:",
       ADMIN_ID: "alpha",
       SUPABASE_SECRET_KEY: "sb_secret_mock",
-      SUPABASE_URL: "http://127.0.0.1:19992",
+      SUPABASE_URL: ui ? "http://127.0.0.1:19982" : "http://127.0.0.1:19992",
       SUPABASE_PUBLISHABLE_KEY: "mock",
     },
     stdio: ["ignore", "pipe", "inherit"],
@@ -65,7 +70,7 @@ async function test() {
       await p.addInitScript(() => {
         if (location.protocol === "http:") localStorage.cashRules = "seen";
       });
-      await p.goto("http://127.0.0.1:19991/");
+      await p.goto(ui ? "http://127.0.0.1:19981/" : "http://127.0.0.1:19991/");
       if (!id) {
         await p.getByText("Skip", { exact: true }).click();
       }
@@ -92,6 +97,165 @@ async function test() {
       return p;
     }
     const click = (p, a) => p.click('[data-a="' + a + '"]:visible');
+    if (ui) {
+      const a = await open("alpha", 1536);
+      for (const width of [1536, 1280, 1024, 390]) {
+        await a.setViewportSize({ width, height: 864 });
+        const sizes = await a.evaluate(() => {
+          const rect = (s) => document.querySelector(s).getBoundingClientRect();
+          return {
+            width: document.body.scrollWidth,
+            board: rect("canvas").width,
+            arena: rect(".arena").left,
+            right: innerWidth - rect(".mode").right,
+            height: rect(".mode").height,
+          };
+        });
+        console.log(width, sizes);
+        assert(sizes.width <= width);
+        if (width === 1536) {
+          await a.waitForSelector("#notice", { state: "hidden" });
+          assert(sizes.board > 600 && sizes.height < 85);
+          await a.screenshot({ path: "../../sprint-desktop.png" });
+        }
+      }
+      await a.setViewportSize({ width: 1332, height: 670 });
+      await click(a, "mail");
+      await a.click("#community [data-a=friends]");
+      await a.click("#fromMail button");
+      await a.getByText("Notifications", { exact: true }).waitFor();
+      await click(a, "support:mail");
+      await a.click("article [data-a=mail]");
+      await a.getByText("Notifications", { exact: true }).waitFor();
+      await click(a, "close");
+      await click(a, "account");
+      await click(a, "admin");
+      const aside = a.locator("#admin aside");
+      assert(await aside.evaluate((el) => el.scrollWidth <= el.clientWidth));
+      const names = await aside.locator("button").allTextContents();
+      assert.deepEqual(
+        names,
+        [...names].sort((a, b) => a.localeCompare(b, "en")),
+      );
+      const tab = a.locator('[data-a="tab:Transactions"]');
+      await tab.scrollIntoViewIfNeeded();
+      const top = await aside.evaluate((el) => el.scrollTop);
+      assert(top > 0);
+      await tab.click();
+      assert.equal(await aside.evaluate((el) => el.scrollTop), top);
+      await click(a, "tab:Game Modes");
+      await a.uncheck("#availablepaid");
+      await click(a, "saveModes");
+      await a
+        .locator("#modeFeedback")
+        .getByText(/six-digit/)
+        .waitFor();
+      const used = testOTP.generate();
+      await a.fill("#bOTP", used);
+      await click(a, "saveModes");
+      await a.getByText("Availability saved.").waitFor();
+      assert(await a.evaluate(() => modeState.paid && modeState.timed));
+      await a.evaluate(
+        () => (document.querySelector("#admin .workspace").scrollTop = 0),
+      );
+      await a.screenshot({ path: "../../sprint-admin.png" });
+      await a.check("#availablepaid");
+      await a.fill("#bOTP", used);
+      await click(a, "saveModes");
+      await a
+        .locator("#modeFeedback")
+        .getByText(/already used/)
+        .waitFor();
+      assert(await a.evaluate(() => modeState.paid));
+      await a.fill(
+        "#bOTP",
+        testOTP.generate({ timestamp: Date.now() + 30000 }),
+      );
+      await click(a, "saveModes");
+      await a.waitForFunction(() => !modeState.paid && !modeState.timed);
+      assert.deepEqual(errors, []);
+      console.log(
+        "Notifications, menu position, OTP validation and mode controls passed",
+      );
+      return;
+    }
+    if (process.argv.includes("--sprint")) {
+      const a = await open("alpha", 1536),
+        c = await open("beta", 390);
+      for (const p of [a, c]) {
+        await click(p, "wallet");
+        await click(p, "fin:Identity");
+        await click(p, "simulate");
+        await p.waitForSelector("#verified");
+        await click(p, "fin:Overview");
+        await p.fill("#amount", "50");
+        await click(p, "Deposit");
+        await p.click('[data-a^="moveProcessing"]');
+        await p.click('[data-a^="moveCompleted"]');
+        await p.getByText(p === a ? /USD 50.00 ·/ : /USD 150.00 ·/).waitFor();
+        await click(p, "close");
+        await click(p, "timed");
+        await p.fill("#amount", "6");
+        await click(p, "search");
+      }
+      await click(a, "accept");
+      await click(c, "accept");
+      for (const p of [a, c])
+        await p.locator(".scores b").getByText("03:00").waitFor();
+      console.log("Both clocks at 03:00");
+      await a.waitForFunction(
+        () => previous?.remaining === 175,
+        {},
+        { timeout: 15000 },
+      );
+      await a.reload();
+      await a.waitForFunction(
+        () => previous?.timed && previous.remaining < 180,
+      );
+      console.log(
+        "Rejoined sprint after wall wrap",
+        await a.textContent(".scores b"),
+      );
+      await a.waitForFunction(
+        () => previous?.overtime || document.querySelector("#verdict"),
+        null,
+        { timeout: 195000 },
+      );
+      if (await a.evaluate(() => previous.overtime)) {
+        console.log("Overtime");
+        for (const p of [a, c])
+          await p.evaluate(() => {
+            const id = setInterval(() => {
+              if (busy !== "game") {
+                clearInterval(id);
+                return;
+              }
+              const s = previous.snakes[seat],
+                h = s.body[0],
+                f = previous.food,
+                d = s.direction;
+              const dx = (f.x - h.x + 23) % 23,
+                dy = (f.y - h.y + 23) % 23;
+              if (d.x && dy)
+                send("turn", { direction: dy <= 11 ? "down" : "up" });
+              else if (d.y && dx)
+                send("turn", { direction: dx <= 11 ? "right" : "left" });
+            }, 120);
+          });
+      }
+      await a.waitForSelector("#verdict", { timeout: 35000 });
+      await c.waitForSelector("#verdict");
+      assert.deepEqual(
+        [
+          await a.textContent("#verdict"),
+          await c.textContent("#verdict"),
+        ].sort(),
+        ["You lost", "You won!"],
+      );
+      assert.deepEqual(errors, []);
+      console.log("Full duration sprint passed", await a.textContent("#panel"));
+      return;
+    }
     if (process.argv.includes("--live")) {
       const a = await open("alpha", 1200);
       await click(a, "account");
@@ -102,7 +266,39 @@ async function test() {
         betaCurrent.codes.map((x) => x.value),
       );
       assert.equal(codes.length, 5);
+      for (const name of [
+        "Launch Readiness",
+        "Fair Play Review",
+        "Activity Trends",
+      ]) {
+        await click(a, "tab:" + name);
+        await a.waitForFunction(
+          (n) =>
+            betaCurrent?.section === n &&
+            document.querySelector("#betaRoot").textContent !== "Loading…",
+          name,
+        );
+        if (name === "Launch Readiness")
+          assert((await a.locator(".gate").count()) > 10);
+        if (name === "Activity Trends")
+          assert((await a.locator(".trend").count()) >= 3);
+      }
       const g = await open(null, 390);
+      await g.evaluate(async () => {
+        await navigator.serviceWorker.ready;
+      });
+      const icons = await g.evaluate(async () => {
+        const manifest = await (await fetch("/manifest.webmanifest")).json();
+        return Promise.all(
+          manifest.icons.map(async (x) => {
+            const i = new Image();
+            i.src = x.src;
+            await i.decode();
+            return i.width;
+          }),
+        );
+      });
+      assert.deepEqual(icons, [192, 512]);
       await g.evaluate(() => login("signup"));
       await g.waitForSelector("#inviteCode");
       assert.equal(await g.evaluate(() => checkInvitation("invalid")), false);
@@ -114,7 +310,25 @@ async function test() {
       await g.evaluate(() => login());
       assert.equal(await g.locator("#inviteCode").count(), 0);
       assert.equal(errors.length, 0);
-      console.log("Live admin, five codes and mobile preflight passed");
+      const cache = await g.evaluate(async () => {
+        const res = await fetch("/game.js");
+        const tag = res.headers.get("etag");
+        const check = await fetch("/game.js", {
+          headers: { "If-None-Match": tag },
+          cache: "no-store",
+        });
+        return [!!tag, check.status];
+      });
+      assert.deepEqual(cache, [true, 304]);
+      await g.context().setOffline(true);
+      await g.reload({ waitUntil: "domcontentloaded" });
+      await g.getByText("Retry", { exact: true }).waitFor();
+      await g.context().setOffline(false);
+      await g.getByText("Retry", { exact: true }).click();
+      await g.waitForFunction(() => typeof ready !== "undefined" && ready);
+      console.log(
+        "Admin, trends, readiness, mobile invitations, icons, ETag, offline and retry passed",
+      );
       return;
     }
     if (process.argv.includes("--beta")) {
@@ -349,7 +563,10 @@ async function test() {
       console.log("Loading", page);
       await click(a, "tab:" + page);
       await a.waitForFunction(
-        () => document.querySelector("#betaRoot")?.textContent !== "Loading…",
+        (n) =>
+          betaCurrent?.section === n &&
+          document.querySelector("#betaRoot")?.textContent !== "Loading…",
+        page,
       );
     }
     console.log("Beta tabs loaded");

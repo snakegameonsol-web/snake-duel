@@ -144,7 +144,7 @@ module.exports = ({ finance: f, all, run, atomic, check, admin, user }) => {
       round: r.round,
       ref: m.id,
       at: Date.now(),
-      mode: m.mode,
+      mode: m.timed ? "Cash Sprint · " + m.mode : m.mode,
       private: m.private,
       delay: 0,
       amount: m.amount,

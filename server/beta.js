@@ -23,6 +23,7 @@ module.exports = ({
     admin,
     user,
   });
+  const insights = require("./insights")({ all, f });
   const cfg = () => ({
     access: "Open Beta",
     capacity: 0,
@@ -35,6 +36,7 @@ module.exports = ({
     solo: "Single Player",
     free: "Free Duel",
     paid: "Cash Duel",
+    timed: "Cash Sprint",
     practice: "Practice vs Bot",
   };
   const rows = (key, id = "!", limit = 100, offset = 0) =>
@@ -66,13 +68,17 @@ module.exports = ({
       access: p.access,
       versions: get("!", "versions", {}),
       ...Object.fromEntries(
-        Object.keys(names).map((k) => [k, !!c[k] || maintenance]),
+        Object.keys(names).map((k) => [
+          k,
+          !!c[k] || (k === "timed" && !!c.paid) || maintenance,
+        ]),
       ),
     };
   }
-  function stopped(mode) {
-    const k =
-        mode === "Free"
+  function stopped(mode, timed = false) {
+    const k = timed
+        ? "timed"
+        : mode === "Free"
           ? "free"
           : ["USD", "GBP", "EUR"].includes(mode)
             ? "paid"
@@ -204,7 +210,7 @@ module.exports = ({
           priority: "Medium",
           details: m.consent
             ? {
-                build: "6C",
+                build: "6D",
                 browser: client.agent,
                 screen: String(m.screen).slice(0, 25),
                 ping: client.rtt,
@@ -216,8 +222,23 @@ module.exports = ({
       return { section, saved: true };
     }
     check(admin(id));
+    if (section === "Launch Readiness")
+      return { section, checks: insights.readiness() };
+    if (section === "Activity Trends") return { section, ...insights.trends() };
+    if (section === "Fair Play Review") return { section, ...insights.risk() };
     const p = cfg();
     if (m.action) {
+      if (m.action === "modes") {
+        check(
+          section === "Game Modes" &&
+            Object.keys(names).every((k) => typeof m[k] === "boolean"),
+          "Reload Game Modes and try again.",
+        );
+        check(
+          typeof m.code === "string" && /^\d{6}$/.test(m.code),
+          "Enter a fresh six-digit authenticator code.",
+        );
+      }
       if (m.action !== "triage") f.security.validate(client, m.code);
       atomic(() => {
         switch (m.action) {
@@ -316,6 +337,17 @@ module.exports = ({
                 ].includes(m.status) &&
                 ["Critical", "High", "Medium", "Low"].includes(m.priority),
             );
+            x.history = [
+              ...(x.history || []),
+              {
+                at: Date.now(),
+                by: id,
+                from: x.status,
+                oldPriority: x.priority,
+                status: m.status,
+                priority: m.priority,
+              },
+            ].slice(-50);
             x.status = m.status;
             x.priority = m.priority;
             put("!", k, x);
@@ -344,8 +376,13 @@ module.exports = ({
       page,
       changed: ["save", "modes"].includes(m.action),
     };
-    if (section === "Game Modes") out.controls = f.controls();
-    else if (section === "Beta Management")
+    if (section === "Game Modes") {
+      out.controls = f.controls();
+      const last = get(client.authID || id, "factor")?.last;
+      out.waitSeconds = last
+        ? Math.max(0, Math.ceil(((last + 1) * 30000 - Date.now()) / 1000))
+        : 0;
+    } else if (section === "Beta Management")
       Object.assign(out, {
         policy: cfg(),
         used: count(),
@@ -366,6 +403,8 @@ module.exports = ({
         26,
         offset,
       );
+      if (section === "Bug Reports")
+        Object.assign(out, insights.bugs(out.items));
       if (section === "Player Feedback")
         out.averages = all(
           "select json_each.key k,round(avg(json_each.value),2) score from community,json_each(community.body,'$.stars') where owner='!' and slot glob '6:feedback:*' group by json_each.key order by k",
@@ -457,7 +496,9 @@ module.exports = ({
         : m.bot
           ? "Practice"
           : m.amount
-            ? "Cash Duel"
+            ? m.timed
+              ? "Cash Sprint"
+              : "Cash Duel"
             : "Free Duel";
       const key = "stats:" + group,
         x = get(id, key, {
@@ -659,6 +700,7 @@ module.exports = ({
     handle,
     track,
     active,
+    closeSession: insights.closeSession,
     record,
     availability,
     stopped,

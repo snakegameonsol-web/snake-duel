@@ -17,6 +17,7 @@ auth.listen(19987, "127.0.0.1", async () => {
       ...process.env,
       PORT: "19988",
       LOAD_TEST: "yes",
+      DUEL_ARCHIVE_DIR: "",
       SNAKE_LOCAL: "1",
       DB_PATH: ":memory:",
       SUPABASE_URL: "http://127.0.0.1:19987",
@@ -86,6 +87,8 @@ auth.listen(19987, "127.0.0.1", async () => {
           }),
       ),
     );
+    assert.equal(errors, 0);
+    assert.ok(frames >= count);
     assert.equal(matches.size, count / 2);
     assert.equal(peak, count);
     assert.equal(active, 0);

@@ -1,0 +1,22 @@
+{
+  "id": "/",
+  "name": "Snake Duel",
+  "short_name": "Snake Duel",
+  "start_url": "/",
+  "display": "standalone",
+  "scope": "/",
+  "background_color": "#080f1e",
+  "theme_color": "#080f1e",
+  "icons": [
+    {
+      "src": "/app-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/app-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

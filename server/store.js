@@ -194,11 +194,15 @@ function refund() {
     }
   });
 }
+// Check for any local writes after loading the persisted replica, before accepting clients.
+const changes = () => all("select total_changes() as n")[0].n;
+let loadedChanges;
 async function initialize(url) {
   if (cloud) {
     replica = require("./replica")(db, url, process.env.SUPABASE_SECRET_KEY);
     await replica.load();
   }
+  loadedChanges = changes();
   atomic(() => {
     club.bootstrap();
     finance.bootstrap();
@@ -250,7 +254,9 @@ function finish(m, w, cancelled = false) {
                 : "Loss",
         m.scores[i],
         i,
-        m.reason || null,
+        m.timed
+          ? "Cash Sprint · " + (m.reason || "Finished")
+          : m.reason || null,
       ),
     );
     beta.live.finish(m, w, cancelled);
@@ -557,6 +563,7 @@ module.exports = {
   prize,
   playerDetails,
   initialize,
+  unchangedSinceLoad: () => changes() === loadedChanges,
   pending,
   cloud,
   user,

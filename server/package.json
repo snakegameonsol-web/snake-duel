@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test live.test.js beta.test.js store.test.js community.test.js finance.test.js replica.test.js",
+    "test": "node --test sprint.test.js phase.test.js live.test.js beta.test.js store.test.js community.test.js finance.test.js replica.test.js",
     "browser": "node browser.test.js"
   },
   "engines": {
