@@ -66,7 +66,7 @@ function beep(f) {
   o.start();
   o.stop(audio.currentTime + 0.17);
 }
-let frameId, previous, grid;
+let frameId, previous;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 function paint(state, animate = false) {
   cancelAnimationFrame(frameId);
@@ -100,26 +100,13 @@ function paint(state, animate = false) {
   frameId = requestAnimationFrame(frame);
 }
 function draw(state, ctx = canvas.getContext("2d")) {
-  if (!grid) {
-    ctx.fillStyle = "#080f1e";
-    ctx.fillRect(0, 0, 750, 750);
-  }
+  ctx.drawImage(arenaLayer(state), 0, 0);
   function tile(x, y, color, pad = 2, r = 7) {
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.roundRect(x * 30 + pad, y * 30 + pad, 30 - pad * 2, 30 - pad * 2, r);
     ctx.fill();
   }
-  if (!grid) {
-    for (let x = 0; x < 25; x++)
-      for (let y = 0; y < 25; y++) {
-        if (!x || !y || x === 24 || y === 24) tile(x, y, "#263953", 2, 5);
-        else tile(x, y, "#101d30", 1, 1);
-      }
-    grid = document.createElement("canvas");
-    grid.width = grid.height = 750;
-    grid.getContext("2d").drawImage(ctx.canvas, 0, 0);
-  } else ctx.drawImage(grid, 0, 0);
   const order = state.snakes
     .map((_, i) => i)
     .sort(
@@ -205,7 +192,19 @@ function draw(state, ctx = canvas.getContext("2d")) {
     ctx.fillRect(x * 30 + 8, y * 30 + 7, 6, 5);
   }
 }
-function preview() {
+function showArena(event) {
+  const modeButton = event.target.closest("button.mode");
+  if (
+    !busy &&
+    modeButton &&
+    !dialog.open &&
+    previous?.arena !== modeButton.dataset.a
+  )
+    preview(modeButton.dataset.a);
+}
+panel.addEventListener("pointerover", showArena);
+panel.addEventListener("focusin", showArena);
+function preview(arena = "solo") {
   $(".scores b").textContent = "VS";
   $(".scores b").classList.remove("sprintTime");
   const body = (points) => {
@@ -222,6 +221,7 @@ function preview() {
     return out;
   };
   paint({
+    arena,
     snakes: [
       {
         body: body([
@@ -763,6 +763,8 @@ function replay(m) {
     $("#seek").value = i;
     const point = (n) => ({ x: n % 25, y: Math.floor(n / 25) });
     scores({
+      currency: m.frames[0].currency,
+      amount: m.frames[0].amount,
       timed: f.timed,
       remaining: f.remaining,
       overtime: f.overtime,

@@ -97,6 +97,65 @@ async function test() {
       return p;
     }
     const click = (p, a) => p.click('[data-a="' + a + '"]:visible');
+    if (process.argv.includes("--arenas")) {
+      const page = await open("", 1280);
+      const samples = [
+        ["solo", "Single Player", { snakes: [{}] }],
+        ["free", "Free Duel", {}],
+        ["cash", "Cash Duel", { amount: 600 }],
+        ["timed", "Cash Sprint", { amount: 600, timed: true }],
+        ["practice", "Practice vs Bot", { currency: "Practice Expert" }],
+      ];
+      for (const [key, , state] of samples) {
+        await page.hover('[data-a="' + key + '"].mode');
+        assert(
+          await page.evaluate(
+            ({ key, state }) =>
+              previous.arena === key &&
+              arenaLayer(previous) ===
+                arenaLayer({ snakes: [{}, {}], ...state }),
+            { key, state },
+          ),
+        );
+      }
+      const png = await page.evaluate((samples) => {
+        const out = document.createElement("canvas");
+        out.width = 1080;
+        out.height = 780;
+        const g = out.getContext("2d");
+        g.fillStyle = "#090f1e";
+        g.fillRect(0, 0, 1080, 780);
+        g.fillStyle = "#bcff4b";
+        g.font = "italic bold 36px Arial";
+        g.fillText("SNAKE DUEL", 45, 173);
+        g.fillStyle = "white";
+        g.font = "22px Arial";
+        g.fillText("Arena collection", 45, 213);
+        samples.forEach(([key, label], i) => {
+          preview(key);
+          const x = ((i + 1) % 3) * 360 + 10,
+            y = Math.floor((i + 1) / 3) * 390 + 10;
+          g.drawImage(canvas, x, y, 340, 340);
+          g.fillText(label, x, y + 368);
+        });
+        return out.toDataURL().split(",")[1];
+      }, samples);
+      if (process.env.ARENA_PREVIEW)
+        require("node:fs").writeFileSync(
+          process.env.ARENA_PREVIEW,
+          Buffer.from(png, "base64"),
+        );
+      await page.setViewportSize({ width: 390, height: 844 });
+      await click(page, "solo");
+      await click(page, "play");
+      await page.waitForSelector("#verdict");
+      assert(
+        await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+      );
+      assert.deepEqual(errors, []);
+      console.log("Five arena previews, match mapping and mobile solo passed");
+      return;
+    }
     if (process.argv.includes("--speed")) {
       const a = await open("alpha", 1200);
       await click(a, "account");

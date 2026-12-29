@@ -247,6 +247,7 @@ const server = http.createServer((request, response) => {
     "/beta.js": "beta.js",
     "/finance.js": "finance.js",
     "/club.js": "club.js",
+    "/arenas.js": "arenas.js",
     "/game.js": "game.js",
     "/style.css": "style.css",
     "/supabase-config.js": "supabase-config.js",
@@ -546,6 +547,10 @@ function publicState(match) {
 function recordReplayFrame(match, state) {
   if (!match.replayFrames) match.replayFrames = [];
   const frame = {
+    ...(match.replayFrames.length === 0 ||
+    match.replayFrames[0].t === state.elapsedMs
+      ? { currency: state.currency, amount: state.amount }
+      : {}),
     skins:
       match.replayFrames.length && match.replayFrames[0].t !== state.elapsedMs
         ? undefined
