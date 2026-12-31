@@ -244,6 +244,7 @@ function privatePrompt(code, guest) {
   );
 }
 function home() {
+  if (document.body.classList.contains("focusBoard")) endFocus();
   arcadeFX.clear();
   room = "";
   clearInterval(timer);
@@ -294,19 +295,182 @@ const latency = (n) =>
     : n < 0
       ? "Offline"
       : n + " ms · " + (n < 100 ? "Good" : n < 200 ? "Fair" : "Slow");
+function gameReport(m) {
+  const s = m.state,
+    d = m.summary || {},
+    cup = d.cup,
+    players = d.players || [],
+    other = players[1 - seat];
+  const order = s.snakes.length === 1 ? [0] : [seat, 1 - seat];
+  const pair = (label, fn) =>
+    '<div class="comparison"><span>' +
+    label +
+    "</span>" +
+    order
+      .map((i) => '<strong class="side' + i + '">' + fn(i) + "</strong>")
+      .join("") +
+    "</div>";
+  let html =
+    '<div class="matchReport">' +
+    pair("Player", (i) =>
+      esc(
+        (players[i]?.icon || "") +
+          " " +
+          (i === seat
+            ? "You" + (players[i]?.name ? " · " + players[i].name : "")
+            : players[i]?.name || "Rival"),
+      ),
+    ) +
+    pair("Skin", (i) => esc(s.skins?.[i] || "Classic")) +
+    pair(
+      "Fruit",
+      (i) =>
+        s.scores[i] +
+        '<meter min="0" max="' +
+        Math.max(1, ...s.scores) +
+        '" value="' +
+        s.scores[i] +
+        '"></meter>',
+    ) +
+    pair("Length", (i) => s.snakes[i].body.length) +
+    pair("Final speed", (i) =>
+      Number.isFinite(s.speedMultipliers?.[i])
+        ? s.speedMultipliers[i].toFixed(2) + "x"
+        : "—",
+    );
+  if (s.timed)
+    html +=
+      "<p>Overtime · " +
+      (s.overtime ? clockText(Math.max(0, s.elapsedSeconds - 180)) : "None") +
+      "</p>";
+  if (
+    !d.personal &&
+    !account &&
+    (s.snakes.length === 1 || s.currency?.startsWith("Practice")) &&
+    !m.cancelled
+  ) {
+    try {
+      const key = "localBest:" + s.currency,
+        prior = Number(localStorage.getItem(key) || 0);
+      d.personal = {
+        record: s.scores[0] > prior,
+        best: Math.max(prior, s.scores[0]),
+      };
+      localStorage.setItem(key, String(d.personal.best));
+    } catch {}
+  }
+  if (d.personal)
+    html +=
+      "<p>" +
+      (d.personal.record ? "New personal best" : "Personal best") +
+      " · " +
+      d.personal.best +
+      " fruit</p>";
+  if (cup) {
+    const up = tier(cup.after) > tier(cup.before);
+    html +=
+      '<div class="cupChange">' +
+      crest(cup.after) +
+      "<div><strong>" +
+      (up ? "Rank up · " : "") +
+      tiers[tier(cup.after)] +
+      "</strong><br>" +
+      (cup.delta > 0 ? "+" : "") +
+      cup.delta +
+      " Cups · " +
+      cup.after +
+      " total</div></div>";
+  }
+  if (d.completed?.length)
+    html +=
+      "<p>Completed · " +
+      d.completed.map(missionLabel).join(" · ") +
+      "</p>" +
+      btn("tasks", "Claim rewards");
+  if (m.ref) html += "<small>Match ID · " + esc(m.ref) + "</small>";
+  html += "</div>";
+  if (d.replay && account && m.ref)
+    html += btn("replay:" + m.ref, "Watch Replay");
+  if (other?.code && account)
+    html += btn("report:" + other.code, "Report Player");
+  return html;
+}
+function buzz(pattern) {
+  if (
+    localStorage.haptic === "on" &&
+    navigator.vibrate &&
+    document.visibilityState === "visible"
+  )
+    navigator.vibrate(pattern);
+}
+function endFocus() {
+  document.body.classList.remove("focusBoard");
+  if (document.fullscreenElement === document.documentElement)
+    document.exitFullscreen().catch(() => {});
+}
+async function focusBoard() {
+  if (document.body.classList.contains("focusBoard")) endFocus();
+  else {
+    document.body.classList.add("focusBoard");
+    if (document.fullscreenEnabled)
+      try {
+        await document.documentElement.requestFullscreen();
+      } catch {}
+  }
+  if (busy !== "game") endFocus();
+  syncFocus();
+}
+function syncFocus() {
+  if ($("#focusBoard"))
+    $("#focusBoard").textContent = document.body.classList.contains(
+      "focusBoard",
+    )
+      ? "Exit fullscreen"
+      : "Fullscreen";
+}
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement) document.body.classList.remove("focusBoard");
+  syncFocus();
+});
+function mobileOptions() {
+  return (
+    '<label>Swipe sensitivity<input id="sensitivity" type="range" min="1" max="30" value="' +
+    (Number(localStorage.sensitivity) || 19) +
+    '"></label><label>Swipe controls<select id="swipeEnabled"><option value="on">On</option><option value="off">Off</option></select></label><label>Haptic feedback<select id="haptic"><option value="off">Off</option><option value="on">On</option></select></label><p>Vibration depends on your device. Select Swipe only to hide the buttons.</p>' +
+    btn("resetMobile", "Reset mobile controls")
+  );
+}
+function bindMobile() {
+  for (const key of ["sensitivity", "swipeEnabled", "haptic"]) {
+    const input = $("#" + key);
+    input.value = localStorage[key] || input.value;
+    input.onchange = () => {
+      localStorage[key] = input.value;
+      if (
+        key === "swipeEnabled" &&
+        input.value === "off" &&
+        $("#hand").value === "swipe"
+      )
+        localStorage.pad = $("#hand").value = "center";
+      if (key === "haptic") buzz(25);
+      applyPad();
+    };
+  }
+}
 function outcome(m, single) {
   const s = m.state,
     refund = m.cancelled || m.reason === "both_disconnected";
   const reason =
     {
       both_disconnected: "Both players disconnected",
-      forfeit: "Forfeit",
+      forfeit: m.winner === seat ? "Opponent forfeited" : "You forfeited",
       opponent_left: "Opponent left",
       reconnect_timeout: "Reconnect time expired",
     }[m.reason] ||
     m.reason ||
     "Game ended";
   let html = `<small>${clockText(s.elapsedSeconds)} · ${s.scores[seat]} fruit</small><h2 id="verdict" role="status" class="${refund || m.reason === "Run ended" ? "neutral" : single ? (m.reason === "Board filled" ? "won" : "lost") : m.winner == null ? "neutral" : m.winner === seat ? "won" : "lost"}">${refund ? (s.amount ? "Match refunded" : "Match cancelled") : single ? (m.reason === "Run ended" ? "Run ended" : m.reason === "Board filled" ? "You won!" : "You lost") : m.winner == null ? "It's a draw" : m.winner === seat ? "You won!" : "You lost"}</h2><small>${single ? "Single Player" : esc(s.currency.startsWith("Practice") ? s.currency : s.timed ? "Cash Sprint" : s.amount ? "Cash Duel" : "Free Duel")} · Game over</small><p>${esc(reason)}</p>`;
+  html += gameReport(m);
   if (s.amount) {
     const credit = refund ? s.amount : m.winner === seat ? s.prize : 0;
     const fee = refund
@@ -314,8 +478,10 @@ function outcome(m, single) {
       : m.winner == null
         ? 2 * s.amount
         : 2 * s.amount - s.prize;
-    html += `<div class="card"><small>${esc(s.currency)} · TEST CREDITS</small><p>Entry per player · ${money(s.amount)}<br>${refund ? "Refund" : m.winner == null ? "Both entries went to the site." : "Your payout"} ${refund || m.winner != null ? money(credit) : ""}<br>Site total · ${money(fee)}</p><strong>Net change · ${money(credit - s.amount)}</strong></div>`;
+    html += `<div class="card"><small>${esc(s.currency)} · TEST CREDITS</small><p>Entry per player · ${money(s.amount)}<br>Total pool · ${money(s.amount * 2)}<br>${refund ? "Refund" : m.winner == null ? "Both entries went to the site." : "Your payout"} ${refund || m.winner != null ? money(credit) : ""}<br>${m.winner == null && !refund ? "Site total" : "Commission"} · ${money(fee)}</p><strong>Net change · ${money(credit - s.amount)}</strong></div>`;
   }
+  if (s.amount && m.ref && account)
+    html += btn("matchReceipt:" + m.ref, "View Receipt");
   if (m.again)
     html += `<div id="again" data-cost="${s.amount ? " · " + esc(s.currency) + " " + money(s.amount) : ""}" data-ref="${esc(m.ref)}">${primary("again", "Rematch" + (s.amount ? " · " + esc(s.currency) + " " + money(s.amount) : ""))}</div>`;
   return (
@@ -425,7 +591,10 @@ function scores(s, animate = false) {
     }
   });
   if (s.scores.length === 1) $("#red").textContent = "Solo";
-  if (animate && busy === "game") arcadeFX.update(previous, s);
+  if (animate && busy === "game") {
+    if (s.scores[seat] > previous?.scores?.[seat]) buzz(12);
+    arcadeFX.update(previous, s);
+  }
   paint(s, animate);
 }
 let registrationPaused = false,
@@ -560,6 +729,7 @@ function receive(m) {
       break;
     case "offer":
       arcadeFX.cue("offer");
+      buzz([18, 45, 18]);
       showOffer(m);
       break;
     case "queue_cancelled":
@@ -568,19 +738,27 @@ function receive(m) {
     case "match_found":
     case "match_resumed":
       clearInterval(reconnectClock);
+      if (m.type === "match_found" && m.players.length === 2 && !m.state.amount)
+        buzz([18, 45, 18]);
       lastRef = m.matchId;
       rememberMatch(account ? lastRef : "");
       room = "";
       dialog.close();
       clearInterval(timer);
       busy = "game";
+      $("#notice").hidden = true;
       mode = m.mode;
       seat = m.playerIndex;
       arcadeFX.clear();
       if (m.type === "match_found") arcadeFX.cue("offer");
       document.body.classList.add("playing");
+      document.body.dataset.seat = seat;
       $("#pad").hidden = false;
-      panel.innerHTML = `<small>${m.state.timed ? "Cash Sprint · " : ""}${esc(mode)} / LIVE · <span id="clock">00:00</span></small><div id="telemetry"></div>${m.state.amount ? `<p>Entry · ${money(m.state.amount)} &nbsp; Prize · ${money(m.state.prize)}</p>` : ""}<h2 style="color:${seat ? "#ff667c" : "#59b2ff"}">You are ${seat ? "Red" : "Blue"}</h2><p>${m.players.map((p) => esc(p.name)).join(" vs ")}</p>${btn("leave", m.players.length === 1 ? "End run" : "Forfeit duel")}`;
+      panel.innerHTML = `<small>${m.state.timed ? "Cash Sprint · " : ""}${esc(mode)} / LIVE · <span id="clock">00:00</span></small><div id="telemetry"></div>${m.state.amount ? `<p>Entry · ${money(m.state.amount)} &nbsp; Prize · ${money(m.state.prize)}</p>` : ""}<h2 style="color:${seat ? "#ff667c" : "#59b2ff"}">You are ${seat ? "Red" : "Blue"}</h2><p>${m.players.map((p) => esc(p.name) + (p.cups != null ? " · " + tiers[tier(p.cups)] : "")).join(" vs ")}</p>${btn("leave", m.players.length === 1 ? "End run" : "Forfeit duel")}`;
+      panel.insertAdjacentHTML(
+        "beforeend",
+        '<button id="focusBoard" data-a="focusBoard">Fullscreen</button>',
+      );
       overlay(
         m.paused
           ? "Waiting for opponent"
@@ -638,6 +816,7 @@ function receive(m) {
       rememberMatch("");
       if (m.ref) lastRef = m.ref;
       busy = "result";
+      if (document.body.classList.contains("focusBoard")) endFocus();
       $("#pad").hidden = true;
       const single = m.state.snakes.length === 1;
       panel.innerHTML =
@@ -647,6 +826,17 @@ function receive(m) {
       const verdict = $("#verdict");
       verdict.scrollIntoView({ block: "nearest" });
       overlay(verdict.textContent);
+      if (verdict.classList.contains("won")) buzz([30, 60, 30]);
+      else if (verdict.classList.contains("lost")) buzz(105);
+      if (
+        m.summary?.cup &&
+        tier(m.summary.cup.after) > tier(m.summary.cup.before) &&
+        arcadeFX.enabled()
+      )
+        $(".cupChange")?.animate(
+          [{ transform: "scale(.8)" }, { transform: "scale(1)" }],
+          { duration: 500 },
+        );
       panel.insertAdjacentHTML("beforeend", betaEnd(m));
       scores(m.state);
       arcadeFX.result(m.state, verdict.className);
@@ -1025,7 +1215,13 @@ function profile() {
       btn("fin:Security", "Security center") +
       btn("person:" + data.club.code, "Public profile") +
       btn("medals", "Achievements") +
-      btn("tasks", "Challenges") +
+      btn(
+        "tasks",
+        "Challenges" +
+          (availableCount(data.club)
+            ? " · " + availableCount(data.club) + " ready"
+            : ""),
+      ) +
       btn("skins", "Skins") +
       btn("friends", "Friends") +
       `<p>${w} wins · ${count("Loss")} losses · ${count("Draw")} draws · ${n ? Math.round((w * 100) / n) : 0}% wins<br>Solo best · ${data.stats.find((x) => x.result === "Score")?.best || 0}</p><label>Display name<input id="name" maxlength="18" value="${esc(data.profile.name)}"></label><label>Avatar<select id="icon">${["◆", "⚡", "★", "☘", "♜", "☀"].map((x) => "<option " + (x === data.profile.icon ? "selected" : "") + ">" + x + "</option>").join("")}</select></label>${btn("save", "Save profile", "lime") + btn("logout", "Sign out") + (data.admin ? btn("admin", "Admin panel") : "")}`,
@@ -1305,7 +1501,14 @@ document.addEventListener("click", async (e) => {
   }
   if (
     ["game", "queue", "offer"].includes(busy) &&
-    !["cancel", "accept", "reject", "leave", "practiceWait"].includes(a)
+    ![
+      "cancel",
+      "accept",
+      "reject",
+      "leave",
+      "focusBoard",
+      "practiceWait",
+    ].includes(a)
   )
     return notify("Finish your game or cancel matchmaking first.");
   if (betaClick(a, id)) return;
@@ -1426,6 +1629,13 @@ document.addEventListener("click", async (e) => {
       send("profile", { name: $("#name").value, icon: $("#icon").value });
       dialog.close();
       break;
+    case "matchReceipt":
+      if (!data) return notify("Waiting for your account to reconnect.");
+      finPage = "History";
+      walletUI();
+      $("#fsearch").value = id;
+      loadReceipts(0);
+      break;
     case "history":
       modal(
         "Match history",
@@ -1455,6 +1665,20 @@ document.addEventListener("click", async (e) => {
     case "leaders":
       ranking();
       break;
+    case "focusBoard":
+      focusBoard();
+      break;
+    case "resetMobile":
+      for (const k of [
+        "sensitivity",
+        "haptic",
+        "swipeEnabled",
+        "pad",
+        "padOpacity",
+        "padSize",
+      ])
+        localStorage.removeItem(k);
+      applyPad();
     case "settings":
       modal(
         "Settings",
@@ -1485,8 +1709,10 @@ document.addEventListener("click", async (e) => {
           '"></label><label>Visibility<input id="padOpacity" type="range" min="35" max="100" value="' +
           (Number(localStorage.padOpacity) || 100) +
           '"></label>' +
+          mobileOptions() +
           "<p>Move with arrow keys, WASD or swipe across the board.</p>",
       );
+      bindMobile();
       arcadeFX.settings();
       for (const k of ["padSize", "padOpacity"])
         $("#" + k).oninput = (e) => {
@@ -1598,10 +1824,19 @@ canvas.onpointerdown = (e) => {
   canvas.setPointerCapture(e.pointerId);
 };
 canvas.onpointermove = (e) => {
-  if (!start || !e.buttons || busy !== "game") return;
+  if (
+    localStorage.swipeEnabled === "off" ||
+    !start ||
+    !e.buttons ||
+    busy !== "game"
+  )
+    return;
   const x = e.clientX - start.clientX,
     y = e.clientY - start.clientY;
-  if (Math.max(Math.abs(x), Math.abs(y)) > 16) {
+  if (
+    Math.max(Math.abs(x), Math.abs(y)) >
+    35 - (Number(localStorage.sensitivity) || 19)
+  ) {
     send("turn", {
       direction:
         Math.abs(x) > Math.abs(y)

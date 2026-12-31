@@ -668,7 +668,10 @@ function createMatch(first, second, amount) {
       mode: match.mode,
       matchId: match.id,
       playerIndex: index,
-      players: players.map((item) => ({ name: item.name })),
+      players: players.map((item) => ({
+        name: item.name,
+        cups: item.accountId ? store.club.rank(item.accountId).cups : null,
+      })),
     });
   });
   const saved = store.pending();
@@ -916,6 +919,7 @@ function rememberExpiredSession(playerId, result) {
   const previous = expiredSessions.get(playerId);
   if (previous) clearTimeout(previous.timer);
   const record = {
+    ...(!result.ref ? { summary: previous?.summary, xp: previous?.xp } : {}),
     ...result,
     expiresAt: Date.now() + 60000,
     timer: setTimeout(() => expiredSessions.delete(playerId), 60000),
@@ -1001,6 +1005,18 @@ function finishMatch(match, winner, options = {}) {
     r.timer = setTimeout(() => cancelRematch(r), 45000);
   }
   match.players.forEach((player, index) => {
+    const summary = {
+      cup: match.cups?.[index],
+      completed: match.completed?.[index],
+      personal: match.personal,
+      replay: !!match.accountIds[0] && !!match.replayFrames?.length,
+      players: match.players.map((p) => ({
+        name: p.name,
+        skin: match.skins?.[match.players.indexOf(p)],
+        icon: p.accountId ? store.user(p.accountId)?.icon : "",
+        code: p.accountId ? store.club.identify(p.accountId) : null,
+      })),
+    };
     player.match = null;
     player.playerIndex = null;
     if (player.accountId)
@@ -1012,12 +1028,14 @@ function finishMatch(match, winner, options = {}) {
         state,
         reason: match.reason,
         cancelled: options.cancelled,
+        summary,
         xp: match.xp?.[index],
       });
     if (options.forfeitIndex !== undefined && index !== options.forfeitIndex) {
       send(player, {
         type: "opponent_left",
         playerIndex: index,
+        summary,
         xp: match.xp?.[index],
         ref: match.id,
         again,
@@ -1029,6 +1047,7 @@ function finishMatch(match, winner, options = {}) {
       send(player, {
         type: "match_over",
         playerIndex: index,
+        summary,
         xp: match.xp?.[index],
         ref: match.id,
         again,
@@ -1145,7 +1164,10 @@ function resumeDisconnectedPlayer(client) {
   }
 
   const state = publicState(match);
-  const players = match.players.map((player) => ({ name: player.name }));
+  const players = match.players.map((player) => ({
+    name: player.name,
+    cups: player.accountId ? store.club.rank(player.accountId).cups : null,
+  }));
   send(client, {
     type: "match_resumed",
     mode: match.mode,
@@ -1213,7 +1235,10 @@ function expireDisconnectedPlayer(match, index, client) {
         state,
         reason: "both_disconnected",
         replayFrames: match.replayFrames || [],
-        players: match.players.map((item) => ({ name: item.name })),
+        players: match.players.map((item) => ({
+          name: item.name,
+          cups: item.accountId ? store.club.rank(item.accountId).cups : null,
+        })),
       });
     }
     return;
@@ -1353,6 +1378,7 @@ function welcome(client, auth) {
       type: expired.type,
       ref: expired.ref,
       cancelled: expired.cancelled,
+      summary: expired.summary,
       xp: expired.xp,
       winner: expired.winner,
       playerIndex: expired.playerIndex,

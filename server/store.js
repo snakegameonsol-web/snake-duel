@@ -261,7 +261,7 @@ function finish(m, w, cancelled = false) {
     );
     beta.live.finish(m, w, cancelled);
     if (m.snakes) beta.record(m, w, cancelled);
-    if (!cancelled && !m.bot) club.complete(m);
+    if (!cancelled) club.finishRound(m, w);
     if (h && !cancelled && w !== null) {
       const n = all(
         "select count(*) n from games g join games o on g.ref=o.ref where g.id=? and o.id=? and g.result='Win' and g.mode<>'Free' and g.at>=datetime('now','-1 hour')",

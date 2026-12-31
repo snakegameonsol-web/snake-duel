@@ -1455,3 +1455,205 @@ body.playing #overlay {
 #effectsToggle {
   margin-bottom: 12px;
 }
+
+.cupCard,
+.matchReport,
+.taskRow {
+  background: linear-gradient(118deg, #182a42, #111c30);
+  border: 1px solid #314560;
+  border-radius: 16px;
+  margin: 14px 0;
+  padding: 16px;
+}
+.cupCard,
+.cupChange,
+.taskHead,
+.taskRow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cupCard > div {
+  flex: 1;
+  min-width: 155px;
+}
+.cupCard h3,
+.cupCard p {
+  margin: 4px 0;
+}
+.cupCard p {
+  width: 100%;
+  border-top: 1px solid #344763;
+  padding-top: 10px;
+}
+.crest {
+  width: 62px;
+  height: 62px;
+  filter: drop-shadow(0 4px 7px #0006);
+}
+.cupChange {
+  color: #ffcf63;
+  margin: 14px 0;
+}
+.taskHead,
+.taskRow {
+  justify-content: space-between;
+}
+.taskRow.full {
+  border-color: #678d50;
+}
+.taskRow progress,
+.cupCard progress,
+.comparison meter {
+  width: 100%;
+  display: block;
+  accent-color: #baff56;
+  height: 10px;
+  margin: 6px 0;
+}
+.taskRow span,
+.matchReport span {
+  color: #b8c9dc;
+}
+.taskRow.full span {
+  color: #bcff62;
+}
+.matchReport {
+  overflow-wrap: anywhere;
+}
+.matchReport small {
+  display: block;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+.comparison {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 7px;
+  padding: 9px 0;
+  border-bottom: 1px solid #304159;
+}
+.comparison strong {
+  text-align: right;
+  min-width: 0;
+}
+.comparison strong:only-of-type {
+  grid-column: 2/4;
+}
+.side0 {
+  color: #79c6ff;
+}
+.side1 {
+  color: #ff8d9c;
+}
+body.playing {
+  --team: #54b9ff;
+}
+body.playing[data-seat="1"] {
+  --team: #ff607c;
+}
+body.playing #pad button {
+  border: 1px solid var(--team);
+  border-radius: 18px;
+  color: var(--team);
+  background: color-mix(in srgb, var(--team) 14%, #0f1b30);
+  touch-action: none;
+  user-select: none;
+}
+body.playing #pad button:active {
+  background: var(--team);
+  color: #0b1222;
+  transform: scale(0.91);
+}
+body.playing #pad:not([hidden]) {
+  opacity: var(--pad-opacity);
+}
+body.playing[data-pad="swipe"] #pad:not([hidden]) {
+  display: none;
+}
+body.playing .board,
+body.playing canvas {
+  touch-action: none;
+}
+body.playing.focusBoard {
+  overflow: hidden;
+  background: #070e1c;
+}
+body.focusBoard main .bar,
+body.focusBoard footer,
+body.focusBoard .keys,
+body.focusBoard #panel > :not(button) {
+  display: none;
+}
+body.playing.focusBoard main {
+  width: 100%;
+  max-width: none;
+  padding: 4px;
+  margin: auto;
+}
+body.playing.focusBoard .layout {
+  display: flex;
+  gap: 4px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100dvh;
+}
+body.playing.focusBoard #panel {
+  padding: 0;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+body.playing.focusBoard #panel button {
+  margin: 0;
+  min-height: 38px;
+  padding: 7px 12px;
+}
+body.playing.focusBoard .arena {
+  padding: 6px;
+  margin: 0;
+  max-width: none;
+  width: min(100%, calc(100dvh - 110px));
+}
+body.playing.focusBoard .board {
+  margin: auto;
+  width: min(100%, calc(100dvh - 125px));
+}
+@media (max-width: 850px), (any-pointer: coarse) {
+  body.playing.focusBoard:not([data-pad="swipe"]) .board {
+    width: min(100%, calc(100dvh - 168px - 3 * min(var(--pad-size), 9dvh)));
+  }
+}
+@media (orientation: landscape) and (max-height: 510px) {
+  body.playing:not([data-pad="swipe"]) .arena:has(#pad:not([hidden])) {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(38vw, 236px);
+    gap: 6px;
+  }
+  body.playing:not([data-pad="swipe"]) .arena:has(#pad:not([hidden])) .board {
+    width: min(100%, calc(100dvh - 132px));
+    margin: auto;
+  }
+  body.playing #pad:not([hidden]) {
+    grid-template-columns: repeat(3, min(var(--pad-size), 10vw, 68px));
+  }
+  body.playing[data-pad="left"] .arena:has(#pad:not([hidden])) {
+    grid-template-columns: min(38vw, 236px) minmax(0, 1fr);
+  }
+}
+.rewardToast {
+  display: block;
+  color: #bcff4b;
+  font-size: 20px;
+}
+.matchReport small {
+  margin-top: 12px;
+  line-height: 1.6;
+}
+.matchReport meter {
+  accent-color: currentColor;
+}

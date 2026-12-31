@@ -145,34 +145,151 @@ module.exports = ({ all, run, user, admin, check, atomic, log }) => {
     }
     return s;
   }
-  function tasks(games, t) {
-    const result = [];
-    for (const [
-      i,
-      [period, key, goal, reward],
-    ] of options().missions.entries()) {
+  function rank(id) {
+    return get(id, "cupRank", {
+      cups: 0,
+      peak: 0,
+      streak: 0,
+      best: 0,
+      played: 0,
+      wins: 0,
+    });
+  }
+  function compete(m, w) {
+    const prior = m.accountIds.map(rank);
+    const stake =
+      w == null
+        ? 0
+        : Math.round(
+            10 + 30 / (1 + 10 ** ((prior[w].cups - prior[1 - w].cups) / 400)),
+          );
+    m.cups = prior.map((r, i) => {
+      const before = r.cups;
+      r.cups = Math.max(0, before + (i === w ? stake : -stake));
+      r.peak = Math.max(r.peak, r.cups);
+      r.played++;
+      if (i === w) r.wins++;
+      r.streak = i === w ? r.streak + 1 : 0;
+      r.best = Math.max(r.best, r.streak);
+      put(m.accountIds[i], "cupRank", r);
+      return { before, after: r.cups, delta: r.cups - before };
+    });
+  }
+  function tasks(games, t, id) {
+    const list = [];
+    for (const period of ["Daily", "Weekly"]) {
       const start = period === "Daily" ? day(t) : week(t);
-      const subset = games.filter(
-        (g) => !g.quit && !g.legacy && !g.private && g.date >= start,
+      const rows = games.filter(
+        (g) => !g.legacy && !g.private && g.date >= start && g.date <= day(t),
       );
-      const count =
-        key === "all"
-          ? result.filter((x) => x.done).length
-          : stats(subset)[key];
-      result.push({
-        period,
-        key,
-        count,
-        goal,
-        reward,
-        done: subset.some((g) => g.claims.includes(i)),
+      const auto = rows.some((g) => !g.manual);
+      const eligible = rows.filter((g) => !g.quit);
+      const counts = stats(eligible);
+      counts.games = eligible.length;
+      counts.expert = get(id, "expert", null) === day(t) ? 1 : 0;
+      let streak = 0;
+      counts.chain = 0;
+      for (const g of rows)
+        if (g.free) {
+          streak = g.result === "Win" ? streak + 1 : 0;
+          counts.chain = Math.max(counts.chain, streak);
+        }
+      const defs = auto ? options().missions : challengeConfig();
+      const group = [];
+      defs.forEach(([p, key, goal, reward], i) => {
+        if (p !== period) return;
+        const count =
+          key === "all"
+            ? group.filter((x) => x.count >= x.goal).length
+            : counts[key] || 0;
+        const token = period + "-" + start + "-" + key;
+        const done = auto
+          ? rows.some((g) => g.claims.includes(i))
+          : !!get(id, "claimed:" + token);
+        const x = {
+          period,
+          start,
+          key,
+          count,
+          goal,
+          reward,
+          done,
+          auto,
+          token,
+          i,
+        };
+        list.push(x);
+        group.push(x);
       });
     }
-    return result;
+    return list;
+  }
+  function challengeConfig() {
+    const updated = options().challenges;
+    if (updated) return updated;
+    return [
+      ...missions.slice(0, 3),
+      ["Daily", "games", 5, 75],
+      ["Daily", "expert", 1, 100],
+      ["Daily", "all", 5, 150],
+      ...missions.slice(4),
+      ["Weekly", "chain", 5, 250],
+      ["Weekly", "all", 4, 500],
+    ].map((x) => [...x]);
+  }
+  function claim(id, token) {
+    const list = tasks(records(id), Date.now(), id);
+    const task = list.find((x) => x.token === token);
+    check(
+      task && !task.auto && !task.done && task.count >= task.goal,
+      "Challenge unavailable or already claimed.",
+    );
+    const before = progress(id);
+    put(id, "claimed:" + token, { xp: task.reward, date: day(Date.now()) });
+    put(id, "bonusXP", get(id, "bonusXP", 0) + task.reward);
+    const after = progress(id);
+    notify(id, "Reward claimed · +" + task.reward + " XP");
+    if (after.level > before.level)
+      notify(id, "Level " + after.level + " · " + after.title);
+  }
+  function finishRound(m, w) {
+    const now = Date.now();
+    const before = m.accountIds.map((id) => tasks(records(id), now, id));
+    if (!m.bot) complete(m, w);
+    else if (w === 0 && m.bot === "Expert")
+      put(m.accountIds[0], "expert", day(now));
+    m.completed = m.accountIds.map((id, i) =>
+      tasks(records(id), now, id)
+        .filter(
+          (x) =>
+            !x.auto &&
+            x.count >= x.goal &&
+            !before[i].some((y) => y.token === x.token && y.count >= y.goal),
+        )
+        .map((x) => x.key),
+    );
+    if (m.bot || m.solo) {
+      const id = m.accountIds[0];
+      const past = all(
+        "select max(points) n from games where id=? and mode=? and ref<>? and result not in ('Cancelled','Refund')",
+        id,
+        m.mode,
+        m.id,
+      )[0].n;
+      m.personal = {
+        best: Math.max(past || 0, m.scores[0]),
+        record: m.scores[0] > (past || 0),
+      };
+    }
   }
   function progress(id, games = records(id)) {
     const s = stats(games);
-    return { ...s, ...level(Math.max(0, s.xp + get(id, "adjust", 0))) };
+    return {
+      ...s,
+      ...level(
+        Math.max(0, s.xp + get(id, "bonusXP", 0) + get(id, "adjust", 0)),
+      ),
+    };
   }
   const earned = (p) =>
     medals
@@ -188,11 +305,15 @@ module.exports = ({ all, run, user, admin, check, atomic, log }) => {
       before = progress(id, old);
     const quit =
       (g.result === "Loss" &&
-        ["forfeit", "reconnect_timeout"].includes(g.reason)) ||
+        ["forfeit", "reconnect_timeout"].includes(
+          g.reason?.replace(/^Cash Sprint · /, ""),
+        )) ||
       g.reason === "Run ended" ||
       g.reason === "Disconnected";
     const entry = {
       date,
+      manual: true,
+      free: g.mode === "Free",
       cash: ["USD", "GBP", "EUR"].includes(g.mode),
       result: g.result,
       fruit: quit ? 0 : g.points,
@@ -212,14 +333,11 @@ module.exports = ({ all, run, user, admin, check, atomic, log }) => {
       )
         entry.xp += 30;
       if (!legacy) {
-        const list = tasks([...old, entry], t);
-        for (const [i, x] of list.entries()) {
-          if (x.key === "all")
-            x.count = list.slice(0, 3).filter((v) => v.done).length;
-          if (!x.done && x.count >= x.goal) {
-            entry.claims.push(i);
+        const list = tasks([...old, entry], t, id);
+        for (const x of list) {
+          if (x.auto && !x.done && x.count >= x.goal) {
+            entry.claims.push(x.i);
             entry.xp += x.reward;
-            x.done = true;
             notify(id, x.period + " challenge complete · +" + x.reward + " XP");
           }
         }
@@ -250,7 +368,7 @@ module.exports = ({ all, run, user, admin, check, atomic, log }) => {
       put("*", "imported", true);
     }
   }
-  function complete(m) {
+  function complete(m, w) {
     m.xp = m.accountIds.map((id) =>
       reward(id, {
         ...all("select * from games where id=? and ref=?", id, m.id)[0],
@@ -258,6 +376,7 @@ module.exports = ({ all, run, user, admin, check, atomic, log }) => {
       }),
     );
     if (!m.private && m.accountIds.length === 2 && m.mode === "Free") {
+      compete(m, w);
       const count = all(
         "select count(*) n from games a join games b using(ref) where a.id=? and b.id=? and a.at>=datetime('now','-1 hour')",
         ...m.accountIds,
@@ -291,8 +410,9 @@ module.exports = ({ all, run, user, admin, check, atomic, log }) => {
       skin: skin(id, p),
       skins,
       medals,
-      options: options(),
-      tasks: tasks(games, Date.now()),
+      options: { ...options(), missions: challengeConfig() },
+      cupRank: rank(id),
+      tasks: tasks(games, Date.now(), id),
       mail: get(id, "mail", []),
       phrases,
     };
@@ -328,6 +448,17 @@ module.exports = ({ all, run, user, admin, check, atomic, log }) => {
           (!g.legacy || g.result === "Score" || g.cash) &&
           g.date >= start,
       );
+      const bonus =
+        metric === "xp"
+          ? all(
+              "select body from community where owner=? and slot glob 'claimed:*'",
+              u.id,
+            )
+              .map((x) => JSON.parse(x.body))
+              .filter((x) => x.date >= start)
+              .reduce((v, x) => v + x.xp, 0)
+          : 0;
+      const rating = rank(u.id);
       const row = {
         code,
         name: u.name,
@@ -336,12 +467,18 @@ module.exports = ({ all, run, user, admin, check, atomic, log }) => {
         self,
         level: p.level,
         title: p.title,
-        score: stats(eligible)[metric],
-        active: !!eligible.length,
+        cupRank: rating,
+        score:
+          m.metric === "cups" ? rating.cups : stats(eligible)[metric] + bonus,
+        active:
+          m.metric === "cups"
+            ? rating.played > 0
+            : !!eligible.length || bonus > 0,
       };
       if (rel === "friend") row.status = status(u.id);
       if (m.code === code && rel !== "blocked")
         row.public = {
+          cupRank: rank(u.id),
           ...p,
           pins: get(u.id, "pins", []).filter((x) => earned(p).includes(x)),
           skin: skin(u.id, p),
@@ -393,14 +530,15 @@ module.exports = ({ all, run, user, admin, check, atomic, log }) => {
         : [...cfg.disabled, m.item];
       put("*", "options", cfg);
     } else if (m.op === "mission") {
+      cfg.challenges = challengeConfig();
       check(
         Number.isInteger(m.index) &&
-          cfg.missions[m.index] &&
+          cfg.challenges[m.index] &&
           [m.goal, m.reward].every(
             (x) => Number.isInteger(x) && x >= 1 && x <= 10000,
           ),
       );
-      const task = cfg.missions[m.index];
+      const task = cfg.challenges[m.index];
       if (task[1] !== "all") task[2] = m.goal;
       task[3] = m.reward;
       put("*", "options", cfg);
@@ -445,6 +583,7 @@ module.exports = ({ all, run, user, admin, check, atomic, log }) => {
     atomic(() => {
       if (["adjust", "toggle", "mission", "announce"].includes(m.op))
         return manage(id, m);
+      if (m.op === "claim") return claim(id, m.token);
       if (m.op === "read")
         return put(
           id,
@@ -529,6 +668,8 @@ module.exports = ({ all, run, user, admin, check, atomic, log }) => {
   return {
     summary,
     complete,
+    finishRound,
+    rank,
     bootstrap,
     identify,
     resolve,

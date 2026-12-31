@@ -97,6 +97,99 @@ async function test() {
       return p;
     }
     const click = (p, a) => p.click('[data-a="' + a + '"]:visible');
+    if (process.argv.includes("--cups")) {
+      const a = await open("alpha", 1320),
+        c = await open("beta", 390);
+      const shot = async (p, name, selector) => {
+        if (process.env.SHOW_CUPS)
+          await p
+            .locator(selector)
+            .screenshot({ path: "../../6EB-" + name + ".png" });
+      };
+      await click(c, "settings");
+      await c.selectOption("#hand", "swipe");
+      await c.selectOption("#swipeEnabled", "off");
+      assert.equal(await c.inputValue("#hand"), "center");
+      await c.selectOption("#haptic", "on");
+      await c.fill("#sensitivity", "30");
+      await click(c, "resetMobile");
+      assert.equal(await c.inputValue("#haptic"), "off");
+      assert.equal(await c.inputValue("#sensitivity"), "19");
+      await click(c, "close");
+      c.on("dialog", (d) => d.accept());
+      for (let i = 0; i < 2; i++) {
+        await click(a, "free");
+        await click(c, "free");
+        await c.waitForSelector("[data-a=leave]");
+        if (!i) {
+          await click(c, "focusBoard");
+          await c.waitForSelector("body.focusBoard");
+          await c.waitForTimeout(250);
+          await shot(c, "Mobile", "body");
+          await c.setViewportSize({ width: 844, height: 390 });
+          await c.waitForTimeout(150);
+          await shot(c, "Landscape", "body");
+          await click(c, "focusBoard");
+          await c.setViewportSize({ width: 390, height: 844 });
+        }
+        await click(c, "leave");
+        await a.waitForSelector(".cupChange");
+        await c.waitForSelector(".cupChange");
+        console.log(
+          await a.textContent(".cupChange"),
+          await c.textContent(".cupChange"),
+        );
+        if (i === 0) {
+          assert.match(await a.textContent(".cupChange"), /25 Cups/);
+          await click(a, "home");
+          await click(c, "home");
+        }
+      }
+      await a.waitForFunction(() => data.club.cupRank.cups > 25);
+      await shot(a, "Summary", "#panel");
+      await a.click("#panel [data-a=tasks]");
+      await a.waitForSelector('[data-a^="claimTask"]');
+      await shot(a, "Challenges", "dialog");
+      const prior = await a.evaluate(() => data.club.xp);
+      await a.click('[data-a^="claimTask"]');
+      await a.waitForFunction((x) => data.club.xp === x + 75, prior);
+      await click(a, "close");
+      await click(a, "home");
+      await click(a, "account");
+      await shot(a, "Profile", "dialog");
+      await click(a, "close");
+      await click(a, "leaders");
+      await a.selectOption("#metric", "cups");
+      await a.waitForSelector(".standing");
+      await shot(a, "Leaderboard", "dialog");
+      if (process.env.SHOW_CUPS) {
+        await a.evaluate(() => {
+          modal(
+            "Competitive ranks",
+            '<div id="tierGallery" style="display:flex;justify-content:space-around;gap:14px">' +
+              tiers
+                .map(
+                  (name, i) =>
+                    '<div style="display:grid;justify-items:center;gap:12px;padding:16px 4px">' +
+                    crest(i * 500) +
+                    "<strong>" +
+                    name +
+                    "</strong><small>" +
+                    i * 500 +
+                    "+ Cups</small></div>",
+                )
+                .join("") +
+              "</div>",
+          );
+          document.querySelector("dialog").style.cssText =
+            "width:1120px;max-width:96%;max-height:none;padding:20px";
+        });
+        await shot(a, "Ranks", "dialog");
+      }
+      assert.deepEqual(errors, []);
+      console.log("Cups, XP claim, leaderboard and mobile focus passed");
+      return;
+    }
     if (process.argv.includes("--arcade")) {
       const p = await open("", 390);
       await click(p, "settings");
@@ -656,6 +749,19 @@ async function test() {
     await click(c, "leave");
     await a.locator("#overlay").filter({ hasText: "You won!" }).waitFor();
     assert.equal(await a.textContent("#verdict"), "You won!");
+    assert.equal(await a.locator(".cupChange").count(), 0);
+    if (process.env.SHOW_CUPS)
+      await a.locator("#panel").screenshot({ path: "../../6EB-Cash.png" });
+    await a.click('[data-a^="matchReceipt:"]');
+    await a.waitForFunction(() =>
+      document
+        .querySelector("#receipts")
+        ?.textContent.includes(document.querySelector("#fsearch").value),
+    );
+    await click(a, "close");
+    await a.evaluate(() => {
+      finPage = "Overview";
+    });
     assert.equal(await c.textContent("#verdict"), "You lost");
     await click(a, "again");
     await c.getByText(/Accept rematch/).waitFor();

@@ -49,6 +49,7 @@ test("minimum, currency isolation, transaction rollback, draw and commission", (
   hold(m.id, "a", "b", "USD", 600);
   finish(m, 0);
   assert.equal(total("a"), 4928);
+  assert.equal(get("a").club.cupRank.played, 0);
   assert.equal(total("b"), 0);
   assert.equal(
     get("admin").admin.revenue.find((x) => x.currency === "USD").total,

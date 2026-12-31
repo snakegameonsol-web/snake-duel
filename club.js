@@ -32,7 +32,8 @@ function playerCard(p, name, code) {
     (p.next - p.xp) +
     " to next level</span><p>" +
     p.pins.map((n) => "✦ " + esc(n)).join(" · ") +
-    "</p></div>"
+    "</p></div>" +
+    cupCard(p.cupRank)
   );
 }
 function numbers(p, rank) {
@@ -64,6 +65,17 @@ function numbers(p, rank) {
 function updateClub(c) {
   const old = data.club;
   data.club = c;
+  if (
+    old &&
+    c.xp > old.xp &&
+    clubPage === "tasks" &&
+    dialog.open &&
+    arcadeFX.enabled()
+  )
+    $("#community")?.animate([{ opacity: 0.4 }, { opacity: 1 }], {
+      duration: 400,
+    });
+
   $("#account").textContent =
     data.profile.icon + " " + data.profile.name + " · Lv " + c.level;
   const n = c.mail.filter((x) => !x.read).length;
@@ -90,15 +102,33 @@ function updateClub(c) {
       );
     notify(c.mail[0].text);
   }
-  if (dialog.open && $("#community") && clubPage !== "report")
+  if (dialog.open && $("#community") && clubPage !== "report") {
     openClub(clubPage);
+    if (clubPage === "tasks" && c.xp > old?.xp) {
+      const el = document.createElement("strong");
+      el.className = "rewardToast";
+      el.textContent = "+" + (c.xp - old.xp) + " XP claimed";
+      $("#community").prepend(el);
+      if (arcadeFX.enabled())
+        el.animate(
+          [
+            { transform: "translateY(8px)", opacity: 0 },
+            { transform: "translateY(0)", opacity: 1 },
+          ],
+          { duration: 360 },
+        );
+    }
+  }
 }
 const missionLabel = (k) =>
   ({
     duels: "Complete duels",
     wins: "Win duels",
     fruit: "Eat fruit",
-    all: "Complete daily challenges",
+    all: "Complete all other challenges",
+    games: "Play games",
+    expert: "Beat the Expert Bot",
+    chain: "Win consecutive public Free Duels",
   })[k];
 function openClub(view, code) {
   if (!data) return login();
@@ -142,6 +172,7 @@ function openClub(view, code) {
               .join("") +
             '</select><select aria-label="Category" id="metric">' +
             Object.entries({
+              cups: "Most Cups",
               xp: "Highest XP",
               wins: "Most wins",
               best: "Best win streak",
@@ -153,7 +184,7 @@ function openClub(view, code) {
             '</select><select id="scope" aria-label="Scope">' +
             choose("all", "Global", filters.friends ? "" : "all") +
             choose("friends", "Friends", filters.friends ? "friends" : "") +
-            "</select></div><p>UTC · Public games and solo scores. Older Free Duels are excluded.</p>"
+            '</select></div><p id="rankRules"></p>'
           : view === "friends"
             ? "<small>YOUR ID · " +
               c.code +
@@ -185,6 +216,14 @@ function openClub(view, code) {
             };
             openClub("ranking");
           };
+    }
+    if ($("#period")) {
+      $("#rankRules").textContent =
+        filters.metric === "cups"
+          ? "Public Free Duels only. Equal ratings start at ±25 Cups. Opponent strength adjusts the change from 10 to 40. Draws do not change Cups."
+          : "UTC · Public games and solo scores. Older Free Duels are excluded.";
+      $("#period").disabled = filters.metric === "cups";
+      if ($("#period").disabled) $("#period").value = "All Time";
     }
     clubSend("browse", {
       view,
@@ -279,46 +318,28 @@ function openClub(view, code) {
               : ""),
         ),
     );
-  shell(
-    "<p>Automatic XP rewards · Resets at midnight UTC, weekly on Monday. Private games and abandoned runs do not earn challenge rewards.</p>" +
-      ["Daily", "Weekly"]
-        .map(
-          (period) =>
-            "<h3>" +
-            period +
-            "</h3>" +
-            lines(
-              c.tasks.filter((t) => t.period === period),
-              (x) =>
-                "<strong>" +
-                missionLabel(x.key) +
-                "</strong> · " +
-                (x.done
-                  ? "✓ Earned"
-                  : Math.min(x.count, x.goal) + " / " + x.goal) +
-                " · +" +
-                x.reward +
-                ' XP<progress max="' +
-                x.goal +
-                '" value="' +
-                (x.done ? x.goal : x.count) +
-                '"></progress>',
-            ),
-        )
-        .join(""),
-  );
+  shell(taskPanel(c));
+  taskTimers();
 }
 function directoryResult(m) {
   const target = $("#directory");
   if (!dialog.open || !target || target.dataset.view !== m.view) return;
   const link = (x) =>
-    btn("person:" + x.code, esc(x.icon + " " + x.name) + " · Lv " + x.level);
+    btn(
+      "person:" + x.code,
+      esc(x.icon + " " + x.name) +
+        " · Lv " +
+        x.level +
+        " · " +
+        tiers[tier(x.cupRank?.cups || 0)],
+    );
   if (m.view === "ranking") {
     target.innerHTML =
       "<strong>Your rank · " +
       (m.me.rank ? "#" + m.me.rank : "Unranked") +
       " · " +
       m.me.score +
+      (filters.metric === "cups" ? " Cups" : "") +
       "</strong>" +
       lines(
         m.list,
@@ -436,6 +457,10 @@ function pattern(g, body, skin, i) {
 }
 
 function clubClick(a, id) {
+  if (a === "claimTask") {
+    clubSend("claim", { token: id });
+    return true;
+  }
   if (
     ![
       "friends",
@@ -635,3 +660,88 @@ setInterval(() => {
   )
     openClub("friends");
 }, 10000);
+
+const tiers = [
+  "Bronze",
+  "Silver",
+  "Gold",
+  "Platinum",
+  "Diamond",
+  "Master",
+  "Grandmaster",
+];
+function tier(cups) {
+  return Math.min(6, Math.floor(cups / 500));
+}
+function crest(cups) {
+  const n = tier(cups),
+    color = [
+      "#ef9862",
+      "#c4d7e9",
+      "#ffcd4d",
+      "#60f5ca",
+      "#70c6ff",
+      "#ca97ff",
+      "#ff768c",
+    ][n];
+  const points = Array.from({ length: n + 5 }, (_, i) =>
+    [
+      32 + 28 * Math.sin((i * 2 * Math.PI) / (n + 5)),
+      32 - 28 * Math.cos((i * 2 * Math.PI) / (n + 5)),
+    ].join(","),
+  ).join(" ");
+  return `<svg class="crest" viewBox="0 0 64 64" aria-hidden="true" style="color:${color}"><polygon points="${points}" stroke="currentColor" stroke-width="3" fill="#121e32"/><path fill="currentColor" d="M20 18h24q0 18-10 20v6h6v4H24v-4h6v-6Q20 36 20 18"/><path d="M21 21H14Q14 33 26 33M43 21H50Q50 33 38 33" stroke="currentColor" stroke-width="3" fill="none"/><path fill="#14213a" d="M32 20l2 5 5 1-4 3 1 5-4-3-4 3 1-5-4-3 5-1z"/></svg>`;
+}
+function cupCard(r) {
+  if (!r) return "";
+  const n = tier(r.cups);
+  return `<div class="cupCard">${crest(r.cups)}<div><small>PUBLIC FREE DUEL</small><h3>${tiers[n]} · ${r.cups} Cups</h3>${n === 6 ? "Top tier" : `<progress max="500" value="${r.cups % 500}"></progress>${500 - (r.cups % 500)} Cups to ${tiers[n + 1]}`}</div><p>Peak · ${tiers[tier(r.peak)]} (${r.peak})<br>Win streak · ${r.streak} now / ${r.best} best</p></div>`;
+}
+function availableCount(c) {
+  return c.tasks.filter((x) => !x.done && !x.auto && x.count >= x.goal).length;
+}
+function taskPanel(c) {
+  return (
+    "<p>Earn XP without spending credits. Claim before the timer ends. Private games and abandoned runs do not count. Practice only counts for the Expert challenge.</p>" +
+    ["Daily", "Weekly"]
+      .map((period) => {
+        const rows = c.tasks.filter((x) => x.period === period);
+        const end =
+          Date.parse(rows[0].start + "T00:00:00Z") +
+          (period === "Daily" ? 1 : 7) * 86400000;
+        return (
+          `<div class="taskHead"><h3>${period}</h3><small data-end="${end}"></small></div>` +
+          (rows[0].auto
+            ? "<p>Automatic rewards until this period ends.</p>"
+            : "") +
+          rows
+            .map((x) => {
+              const full = x.count >= x.goal;
+              return `<div class="taskRow ${full ? "full" : ""}"><strong>${missionLabel(x.key)} · ${x.goal}</strong><small>+${x.reward} XP</small><progress max="${x.goal}" value="${Math.min(x.count, x.goal)}"></progress><span>${x.done ? "✓ " + (x.auto ? "Earned" : "Claimed") : full ? "Completed" : x.count + " / " + x.goal}</span>${full && !x.done && !x.auto ? btn("claimTask:" + x.token, "Claim Reward", "lime") : ""}</div>`;
+            })
+            .join("")
+        );
+      })
+      .join("")
+  );
+}
+function taskTimers() {
+  const nodes = [...document.querySelectorAll("#community [data-end]")];
+  function tick() {
+    if (!nodes[0]?.isConnected) return;
+    for (const el of nodes) {
+      const left = Math.ceil((Number(el.dataset.end) - Date.now()) / 1000);
+      if (left <= 0) {
+        el.textContent = "Refreshing…";
+        send("data", { compact: true });
+        return;
+      }
+      el.textContent =
+        [Math.floor(left / 3600), Math.floor(left / 60) % 60, left % 60]
+          .map((x) => String(x).padStart(2, "0"))
+          .join(":") + " LEFT";
+    }
+    setTimeout(tick, 1000);
+  }
+  tick();
+}
